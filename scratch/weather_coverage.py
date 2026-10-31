@@ -60,3 +60,18 @@ print(
         **summarize_weather_metrics(joined),
     }
 )
+
+print(
+    {
+        "weather_join_example": joined.select(
+            "tpep_pickup_datetime",
+            pl.col("pickup_utc").cast(pl.String),
+            pl.col("pickup_hour_utc").cast(pl.String),
+            "temperature_2m",
+            "precipitation",
+            "weather_match",
+        )
+        .head(1)
+        .to_dicts()
+    }
+)
