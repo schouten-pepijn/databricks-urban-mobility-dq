@@ -12,5 +12,8 @@ wheels/
 # personal files
 notes/
 
+# Local source data, fixtures, and staging output
+/data/
+
 # Virtual environments
 .venv
