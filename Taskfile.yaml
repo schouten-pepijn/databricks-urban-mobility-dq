@@ -61,6 +61,16 @@ tasks:
       - uv run pytest {{.CLI_ARGS}}
 
   # Python execution
+  data:prepare:
+    desc: Validate local sources and create source-derived fixtures
+    cmds:
+      - uv run python scratch/scratch.py
+
+  data:stage:
+    desc: Process the full source month and write local Parquet staging outputs
+    cmds:
+      - uv run python scratch/weather_coverage.py
+
   py:
     desc: Run Python with uv
     cmds:
