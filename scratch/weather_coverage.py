@@ -1,12 +1,19 @@
+import hashlib
 import json
-import os
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 import polars as pl
 
 from urban_mobility_dq.batch import build_batch_id
 from urban_mobility_dq.contracts import validate_file_schema
+from urban_mobility_dq.staging import (
+    project_batch_registry_start,
+    project_dq_metrics,
+    project_quarantine_trip,
+    project_silver_trip,
+    project_weather_hour,
+)
 from urban_mobility_dq.taxi import (
     add_utc_timestamps,
     classify_taxi,
@@ -18,23 +25,35 @@ from urban_mobility_dq.weather import (
     summarize_weather_metrics,
 )
 
-manifest = json.loads(Path("source_manifest.json").read_text(encoding="utf-8"))
+
+def sha256_file(path: Path) -> str:
+    """Calculate a file hash without reading the entire file into memory."""
+    digest = hashlib.sha256()
+
+    with path.open("rb") as file:
+        for chunk in iter(lambda: file.read(1024 * 1024), b""):
+            digest.update(chunk)
+
+    return digest.hexdigest()
+
+
+repo_root = Path(__file__).resolve().parents[1]
+data_root = repo_root / "data"
+manifest = json.loads((repo_root / "source_manifest.json").read_text(encoding="utf-8"))
 batch_id = build_batch_id(
     source_month=manifest["source_month"],
     taxi_sha256=manifest["taxi"]["sha256"],
     weather_sha256=manifest["weather"]["sha256"],
     contract_version=manifest["contract_version"],
 )
-source_dir = (
-    Path(os.environ["LOCALAPPDATA"])
-    / "urban-mobility-dq"
-    / "source"
-    / manifest["source_month"]
-)
+batch_started_at_utc = datetime.now(UTC)
+source_dir = data_root / "source" / manifest["source_month"]
 taxi_path = source_dir / manifest["taxi"]["file_name"]
 weather_path = source_dir / manifest["weather"]["file_name"]
 
-extra_columns = validate_file_schema(taxi_path, Path("contracts/taxi_v1.yaml"))
+extra_columns = validate_file_schema(
+    taxi_path, repo_root / "contracts" / "taxi_v1.yaml"
+)
 weather = load_weather(weather_path)
 
 taxi = scan_taxi_with_identity(
