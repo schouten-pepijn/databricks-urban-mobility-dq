@@ -1,6 +1,5 @@
 import argparse
 import json
-import os
 from datetime import UTC, datetime
 from hashlib import sha256
 from itertools import pairwise
@@ -214,11 +213,9 @@ def main(manifest_path: Path | None = None) -> None:
     if manifest_data.get("source_month") != "2024-01":
         raise ValueError("This scratch script expects source_month 2024-01.")
 
-    local_app_data = os.environ.get("LOCALAPPDATA")
-    if not local_app_data:
-        raise RuntimeError("LOCALAPPDATA is not set.")
-
-    source_dir = Path(local_app_data) / "urban-mobility-dq" / "source" / "2024-01"
+    repo_root = Path(__file__).resolve().parents[1]
+    data_root = repo_root / "data"
+    source_dir = data_root / "source" / "2024-01"
     taxi_name, taxi_bytes, taxi_sha256 = source_record(manifest_data, "taxi")
     weather_name, weather_bytes, weather_sha256 = source_record(
         manifest_data, "weather"
@@ -231,7 +228,7 @@ def main(manifest_path: Path | None = None) -> None:
     verify_source_file(weather_path, weather_bytes, weather_sha256)
 
     # The contract path is based on the repository, not the shell's current directory.
-    contract_path = Path(__file__).resolve().parents[1] / "contracts" / "taxi_v1.yaml"
+    contract_path = repo_root / "contracts" / "taxi_v1.yaml"
     # File-level schema errors stop here; new non-required columns are reported.
     extra_columns = validate_file_schema(taxi_path, contract_path)
     print(
@@ -241,7 +238,7 @@ def main(manifest_path: Path | None = None) -> None:
         }
     )
     validate_weather_json(weather_path)
-    create_taxi_fixtures(taxi_path, source_dir / "fixtures")
+    create_taxi_fixtures(taxi_path, data_root / "fixtures" / "2024-01")
 
 
 if __name__ == "__main__":
