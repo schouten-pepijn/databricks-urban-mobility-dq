@@ -2,7 +2,9 @@ from pathlib import Path
 
 import polars as pl
 
-fixture_path = Path(__file__).with_name("tiny.parquet")
+repo_root = Path(__file__).resolve().parents[2]
+fixture_path = repo_root / "data" / "fixtures" / "tiny.parquet"
+fixture_path.parent.mkdir(parents=True, exist_ok=True)
 fixture = pl.DataFrame(
     {"probe_id": [1, 2, 3], "label": ["alpha", "bravo", "charlie"]},
     schema={
