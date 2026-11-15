@@ -150,9 +150,10 @@ print(
 )
 
 weather_metrics = summarize_weather_metrics(joined)
+batch_metrics = {**row_metrics, **weather_metrics}
 measured_at_utc = datetime.now(UTC)
 metric_projection = project_dq_metrics(
-    metrics=weather_metrics,
+    metrics=batch_metrics,
     batch_id=batch_id,
     measured_at_utc=measured_at_utc,
 )
@@ -161,10 +162,10 @@ metric_projection_rows = (
     metric_projection.select(pl.len().alias("rows")).collect().item()
 )
 
-if metric_projection_rows != len(weather_metrics):
+if metric_projection_rows != len(batch_metrics):
     raise ValueError(
         "Metric projection changed the metric count: "
-        f"metrics={len(weather_metrics)}, projected={metric_projection_rows}"
+        f"metrics={len(batch_metrics)}, projected={metric_projection_rows}"
     )
 
 print(
@@ -190,7 +191,7 @@ registry_status = registry_start.get_column("status").item()
 if registry_status != "running":
     raise ValueError("The initial registry status must be 'running'")
 
-stage_root = data_root / "staging"
+stage_root = Path(os.environ.get("STAGE_ROOT", data_root / "staging"))
 stage_paths = {
     "accepted": (stage_root / "accepted" / f"batch_id={batch_id}" / "part-000.parquet"),
     "quarantine": (
@@ -224,7 +225,7 @@ expected_rows = {
     "accepted": accepted_rows,
     "quarantine": quarantine_rows,
     "weather": weather_present_hours,
-    "metrics": len(weather_metrics),
+    "metrics": len(batch_metrics),
 }
 staged_outputs = {}
 
