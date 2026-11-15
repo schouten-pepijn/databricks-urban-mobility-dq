@@ -11,6 +11,7 @@ from urban_mobility_dq.taxi import (
     reconcile_taxi_row_counts,
     scan_taxi_with_identity,
     sink_classified_taxi,
+    verify_source_row_count,
 )
 
 MONTH_START = datetime(2024, 1, 1)
@@ -428,3 +429,25 @@ def test_classification_is_deterministic_for_repeated_source_runs(
         reason: second_reasons.count(reason) for reason in sorted(set(second_reasons))
     }
     assert first_reason_counts == second_reason_counts
+
+
+def write_three_row_source(path: Path) -> None:
+    pl.DataFrame(
+        {"tpep_pickup_datetime": [datetime(2024, 1, 1), datetime(2024, 1, 2), None]}
+    ).write_parquet(path)
+
+
+def test_verify_source_row_count_accepts_matching_manifest(tmp_path: Path) -> None:
+    path = tmp_path / "trips.parquet"
+    write_three_row_source(path)
+
+    # The null pickup row still counts as a source row.
+    assert verify_source_row_count(path, 3) == 3
+
+
+def test_verify_source_row_count_rejects_wrong_manifest(tmp_path: Path) -> None:
+    path = tmp_path / "trips.parquet"
+    write_three_row_source(path)
+
+    with pytest.raises(ValueError, match="manifest=4, footer=3"):
+        verify_source_row_count(path, 4)
