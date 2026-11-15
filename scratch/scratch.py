@@ -226,6 +226,8 @@ def main(manifest_path: Path | None = None) -> None:
     # Reject changed or incomplete source files before inspecting or transforming data.
     verify_source_file(taxi_path, taxi_bytes, taxi_sha256)
     verify_source_file(weather_path, weather_bytes, weather_sha256)
+    taxi_rows = verify_source_row_count(taxi_path, manifest_taxi_rows(manifest_data))
+    print({"taxi_rows": taxi_rows, "matches_manifest": True})
 
     # The contract path is based on the repository, not the shell's current directory.
     contract_path = repo_root / "contracts" / "taxi_v1.yaml"
