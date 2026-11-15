@@ -294,9 +294,7 @@ print(
     {
         "extra_taxi_columns": extra_columns,
         "batch_id": batch_id,
-        "accepted_rows": accepted_rows,
-        "quarantine_rows": quarantine_rows,
-        **weather_metrics,
+        **batch_metrics,
     }
 )
 
