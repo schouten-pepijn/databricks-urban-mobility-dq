@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -7,6 +8,7 @@ import polars as pl
 
 from urban_mobility_dq.batch import build_batch_id
 from urban_mobility_dq.contracts import validate_file_schema
+from urban_mobility_dq.quality import summarize_row_metrics
 from urban_mobility_dq.staging import (
     project_batch_registry_start,
     project_dq_metrics,
@@ -18,6 +20,7 @@ from urban_mobility_dq.taxi import (
     add_utc_timestamps,
     classify_taxi,
     scan_taxi_with_identity,
+    verify_source_row_count,
 )
 from urban_mobility_dq.weather import (
     join_taxi_weather,
@@ -51,6 +54,9 @@ source_dir = data_root / "source" / manifest["source_month"]
 taxi_path = source_dir / manifest["taxi"]["file_name"]
 weather_path = source_dir / manifest["weather"]["file_name"]
 
+# The expected raw count comes from the manifest, not from the classification output.
+raw_rows = verify_source_row_count(taxi_path, manifest["taxi"]["rows"])
+
 extra_columns = validate_file_schema(
     taxi_path, repo_root / "contracts" / "taxi_v1.yaml"
 )
@@ -77,6 +83,18 @@ if joined.height != accepted_rows:
         f"Weather join changed the accepted row count: "
         f"accepted={accepted_rows}, joined={joined.height}"
     )
+
+row_metrics = summarize_row_metrics(
+    raw_rows=raw_rows,
+    accepted_rows=accepted_rows,
+    quarantined_rows=quarantine_rows,
+    distinct_trip_keys=joined.get_column("trip_key").n_unique(),
+)
+if (
+    row_metrics["row_reconciliation_gap"] != 0
+    or row_metrics["duplicate_trip_keys"] != 0
+):
+    raise ValueError(f"Row metrics block staging: {row_metrics}")
 
 silver_projection = project_silver_trip(joined.lazy())
 
