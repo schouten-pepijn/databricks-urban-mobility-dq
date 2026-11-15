@@ -8,6 +8,7 @@ from pathlib import Path
 import polars as pl
 
 from urban_mobility_dq.contracts import validate_file_schema
+from urban_mobility_dq.taxi import verify_source_row_count
 
 EXPECTED_HOURLY_ROWS = 768
 
@@ -19,6 +20,19 @@ def sha256_file(path: Path) -> str:
         for chunk in iter(lambda: source_file.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest().upper()
+
+
+def manifest_taxi_rows(manifest: dict[str, object]) -> int:
+    """Read and validate the expected taxi row count from a manifest."""
+    record = manifest.get("taxi")
+    if not isinstance(record, dict):
+        raise TypeError("Manifest 'taxi' record must be an object.")
+
+    rows = record.get("rows")
+    if not isinstance(rows, int) or isinstance(rows, bool) or rows <= 0:
+        raise ValueError("Manifest 'taxi.rows' must be a positive integer.")
+
+    return rows
 
 
 def source_record(

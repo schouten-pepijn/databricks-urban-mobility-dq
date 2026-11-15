@@ -2,12 +2,32 @@ from datetime import datetime
 from pathlib import Path
 
 import polars as pl
+import pyarrow.parquet as pq
 
 
 def count_parquet_rows(path: Path) -> int:
     """Count the number of rows in a parquet file."""
     count = pl.scan_parquet(path).select(pl.len().alias("row_count")).collect().item()
     return int(count)
+
+
+def verify_source_row_count(
+    path: Path,
+    expected_rows: int,
+    column: str = "tpep_pickup_datetime",
+) -> int:
+    """Fail unless the manifest count equals the footer count and a real column read."""
+    footer_rows = pq.ParquetFile(path).metadata.num_rows
+    column_rows = pq.read_table(path, columns=[column]).num_rows
+
+    if not expected_rows == footer_rows == column_rows:
+        raise ValueError(
+            "Source row count mismatch: "
+            f"manifest={expected_rows}, footer={footer_rows}, "
+            f"column_read={column_rows}"
+        )
+
+    return column_rows
 
 
 def reconcile_taxi_row_counts(
