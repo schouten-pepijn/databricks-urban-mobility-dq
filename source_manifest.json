@@ -5,6 +5,7 @@
     "file_name": "yellow_tripdata_2024-01.parquet",
     "sha256": "C4D59DA7BBC8ABAEEEB1727947EE93D9891A71ACB42854BD80DB1571B2030510",
     "bytes": 49961641,
+    "rows": 2964624,
     "retrieved_at_utc": "2026-10-25T23:03:11Z"
   },
   "weather": {
