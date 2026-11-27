@@ -58,30 +58,6 @@ def source_record(
     return file_name, byte_count, expected_sha256.upper()
 
 
-def verify_source_file(
-    path: Path,
-    expected_bytes: int,
-    expected_sha256: str,
-) -> None:
-    """Fail if a local source file differs from its manifest entry."""
-    if not path.is_file():
-        raise FileNotFoundError(f"Source file does not exist: {path}")
-
-    actual_bytes = path.stat().st_size
-    actual_sha256 = sha256_file(path)
-    if actual_bytes != expected_bytes or actual_sha256 != expected_sha256:
-        raise ValueError(f"Source file does not match the manifest: {path.name}")
-
-    print(
-        {
-            "source_file": path.name,
-            "bytes": actual_bytes,
-            "sha256": actual_sha256,
-            "matches_manifest": True,
-        }
-    )
-
-
 def validate_weather_json(path: Path) -> None:
     """Validate the saved hourly weather response and its UTC-hour sequence."""
     payload = json.loads(path.read_text(encoding="utf-8"))
@@ -238,8 +214,12 @@ def main(manifest_path: Path | None = None) -> None:
     taxi_path = source_dir / taxi_name
     weather_path = source_dir / weather_name
     # Reject changed or incomplete source files before inspecting or transforming data.
-    verify_source_file(taxi_path, taxi_bytes, taxi_sha256)
-    verify_source_file(weather_path, weather_bytes, weather_sha256)
+    for path, size, digest in (
+        (taxi_path, taxi_bytes, taxi_sha256),
+        (weather_path, weather_bytes, weather_sha256),
+    ):
+        actual = verify_source_file(path, size, digest)
+        print({"source_file": path.name, "sha256": actual, "matches_manifest": True})
     taxi_rows = verify_source_row_count(taxi_path, manifest_taxi_rows(manifest_data))
     print({"taxi_rows": taxi_rows, "matches_manifest": True})
 
