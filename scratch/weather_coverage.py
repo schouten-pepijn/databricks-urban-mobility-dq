@@ -16,6 +16,7 @@ from urban_mobility_dq.staging import (
     project_silver_trip,
     project_weather_hour,
 )
+from urban_mobility_dq.storage import sha256_file, verify_source_file
 from urban_mobility_dq.taxi import (
     add_utc_timestamps,
     classify_taxi,
@@ -27,18 +28,6 @@ from urban_mobility_dq.weather import (
     load_weather,
     summarize_weather_metrics,
 )
-
-
-def sha256_file(path: Path) -> str:
-    """Calculate a file hash without reading the entire file into memory."""
-    digest = hashlib.sha256()
-
-    with path.open("rb") as file:
-        for chunk in iter(lambda: file.read(1024 * 1024), b""):
-            digest.update(chunk)
-
-    return digest.hexdigest()
-
 
 repo_root = Path(__file__).resolve().parents[1]
 data_root = repo_root / "data"
@@ -53,6 +42,14 @@ batch_started_at_utc = datetime.now(UTC)
 source_dir = data_root / "source" / manifest["source_month"]
 taxi_path = source_dir / manifest["taxi"]["file_name"]
 weather_path = source_dir / manifest["weather"]["file_name"]
+
+# Check the bytes before anything reads them, so the batch ID matches what is staged.
+verify_source_file(taxi_path, manifest["taxi"]["bytes"], manifest["taxi"]["sha256"])
+verify_source_file(
+    weather_path,
+    manifest["weather"]["bytes"],
+    manifest["weather"]["sha256"],
+)
 
 # The expected raw count comes from the manifest, not from the classification output.
 raw_rows = verify_source_row_count(taxi_path, manifest["taxi"]["rows"])
