@@ -1,25 +1,16 @@
 import argparse
 import json
 from datetime import UTC, datetime
-from hashlib import sha256
 from itertools import pairwise
 from pathlib import Path
 
 import polars as pl
 
 from urban_mobility_dq.contracts import validate_file_schema
+from urban_mobility_dq.storage import verify_source_file
 from urban_mobility_dq.taxi import verify_source_row_count
 
 EXPECTED_HOURLY_ROWS = 768
-
-
-def sha256_file(path: Path) -> str:
-    """Return the uppercase SHA-256 digest of a file, reading it in chunks."""
-    digest = sha256()
-    with path.open("rb") as source_file:
-        for chunk in iter(lambda: source_file.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest().upper()
 
 
 def manifest_taxi_rows(manifest: dict[str, object]) -> int:

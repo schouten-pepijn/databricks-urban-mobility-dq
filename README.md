@@ -25,8 +25,8 @@ All local source data, generated fixtures, and staging outputs live under
 
 ## Run the local workflow
 
-Validate source hashes and schemas, check the weather response, and create the
-small source-derived fixtures:
+Validate source hashes, the taxi row count against the manifest, the taxi schema
+and the weather response, then create the small source-derived fixtures:
 
 ```powershell
 task data:prepare
@@ -46,6 +46,19 @@ The staging task processes the full source month and can take longer than the
 fixture preparation task. It does not upload data to Databricks. Inspect the
 manifest, row counts, schemas, and file hashes before continuing with a cloud
 upload.
+
+`data:stage` checks the byte count and SHA-256 of both source files against the
+manifest before reading them, and it reads `raw_rows` from the manifest and stops
+if the row counts do not reconcile. Run `task data:prepare` first as well, since it
+also validates the schema and weather response.
+
+To write staging outputs somewhere else, for example a scratch area, set
+`STAGE_ROOT` before the run. The published batch's staging should not be
+overwritten this way:
+
+```powershell
+$env:STAGE_ROOT = "data/staging_scratch"; task data:stage
+```
 
 The equivalent commands without Task are:
 
