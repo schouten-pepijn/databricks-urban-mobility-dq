@@ -1,4 +1,4 @@
-version: "1.0.0"
+version: "1.1.0"  # 1.1.0: taxi.rows is checked and raw_rows is published as a batch metric
 source: nyc_tlc_yellow
 grain: one_physical_parquet_row
 timezone_assumption: America/New_York
