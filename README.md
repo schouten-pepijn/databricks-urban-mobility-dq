@@ -35,8 +35,9 @@ task data:prepare
 Run this preparation step before staging so the source files have been checked
 against the manifest.
 
-Run the full January pipeline and write the four staged Parquet outputs, a
-`stage_manifest.json`, and `_SUCCESS` under `data/staging/`:
+Run the full January pipeline and write the four staged Parquet outputs under
+`data/staging/`. The completion marker is `data/staging/_control/batch_id=<ID>/stage_manifest.json`,
+written last with `status: ready`; there is no `_SUCCESS` file:
 
 ```powershell
 task data:stage

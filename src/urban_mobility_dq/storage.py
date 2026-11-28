@@ -1,5 +1,9 @@
 import hashlib
+import json
+import os
 from pathlib import Path
+
+import polars as pl
 
 
 def sha256_file(path: Path) -> str:
@@ -31,3 +35,81 @@ def verify_source_file(
         )
 
     return actual_sha256
+
+
+def stage_control_dir(stage_root: Path, batch_id: str) -> Path:
+    """Return the directory that holds a batch's completion marker."""
+    return stage_root / "_control" / f"batch_id={batch_id}"
+
+
+def stage_manifest_path(stage_root: Path, batch_id: str) -> Path:
+    """Return the path of the stage manifest, the only completion marker."""
+    return stage_control_dir(stage_root, batch_id) / "stage_manifest.json"
+
+
+def is_batch_ready(stage_root: Path, batch_id: str) -> bool:
+    """Return True only when the batch's stage manifest exists with status ready."""
+    path = stage_manifest_path(stage_root, batch_id)
+    if not path.is_file():
+        return False
+
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    return payload.get("status") == "ready"
+
+
+def write_stage_manifest(
+    stage_root: Path,
+    batch_id: str,
+    payload: dict[str, object],
+) -> Path:
+    """Write the completion marker last; a temporary file is renamed into place."""
+    if payload.get("batch_id") != batch_id:
+        raise ValueError("Stage manifest batch_id does not match the batch.")
+    if payload.get("status") != "ready":
+        raise ValueError("Only a manifest with status 'ready' may be written.")
+
+    final_path = stage_manifest_path(stage_root, batch_id)
+    if final_path.exists():
+        raise FileExistsError(f"Stage manifest already exists for batch {batch_id}")
+
+    final_path.parent.mkdir(parents=True, exist_ok=True)
+    temp_path = final_path.parent / f"{final_path.name}.tmp"
+    temp_path.write_text(
+        json.dumps(payload, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    # os.replace is atomic on the same volume, so readers never see a partial file.
+    os.replace(temp_path, final_path)
+    return final_path
+
+
+def sink_classified_taxi(
+    accepted: pl.LazyFrame,
+    quarantine: pl.LazyFrame,
+    stage_root: Path,
+    batch_id: str,
+) -> tuple[Path, Path]:
+    """Write the accepted and quarantine outputs; the stage manifest marks completion.
+
+    Assumes one writer per batch ID. Leftover files from an unfinished attempt are
+    replaced, and nothing is written once the batch has a ready stage manifest.
+    """
+    if is_batch_ready(stage_root, batch_id):
+        raise FileExistsError(f"Staged output already exists for batch {batch_id}")
+
+    accepted_path = (
+        stage_root / "accepted" / f"batch_id={batch_id}" / "part-000.parquet"
+    )
+    quarantine_path = (
+        stage_root / "quarantine" / f"batch_id={batch_id}" / "part-000.parquet"
+    )
+
+    accepted_path.unlink(missing_ok=True)
+    quarantine_path.unlink(missing_ok=True)
+    accepted_path.parent.mkdir(parents=True, exist_ok=True)
+    quarantine_path.parent.mkdir(parents=True, exist_ok=True)
+
+    accepted.sink_parquet(accepted_path)
+    quarantine.sink_parquet(quarantine_path)
+
+    return accepted_path, quarantine_path

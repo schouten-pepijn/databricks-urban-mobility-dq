@@ -15,7 +15,13 @@ from urban_mobility_dq.staging import (
     project_silver_trip,
     project_weather_hour,
 )
-from urban_mobility_dq.storage import sha256_file, verify_source_file
+from urban_mobility_dq.storage import (
+    is_batch_ready,
+    sha256_file,
+    stage_manifest_path,
+    verify_source_file,
+    write_stage_manifest,
+)
 from urban_mobility_dq.taxi import (
     add_utc_timestamps,
     classify_taxi,
@@ -214,11 +220,9 @@ stage_paths = {
     "weather": (stage_root / "weather" / f"batch_id={batch_id}" / "part-000.parquet"),
     "metrics": (stage_root / "metrics" / f"batch_id={batch_id}" / "part-000.parquet"),
 }
-batch_control_dir = stage_root / "_complete" / f"batch_id={batch_id}"
-manifest_path = batch_control_dir / "stage_manifest.json"
-success_marker = batch_control_dir / "_SUCCESS"
+manifest_path = stage_manifest_path(stage_root, batch_id)
 
-if success_marker.exists():
+if is_batch_ready(stage_root, batch_id):
     raise FileExistsError(f"Staging batch is already complete: {batch_id}")
 
 existing_paths = [path for path in stage_paths.values() if path.exists()]
@@ -282,12 +286,8 @@ stage_manifest = {
     "outputs": staged_outputs,
 }
 
-batch_control_dir.mkdir(parents=True, exist_ok=True)
-manifest_path.write_text(
-    json.dumps(stage_manifest, indent=2, sort_keys=True) + "\n",
-    encoding="utf-8",
-)
-success_marker.touch(exist_ok=False)
+# The manifest is written last: its presence is the only completion marker.
+write_stage_manifest(stage_root, batch_id, stage_manifest)
 
 print(
     {
@@ -301,7 +301,6 @@ print(
         "stage_manifest_status": stage_manifest["status"],
         "stage_paths": {name: str(path) for name, path in stage_paths.items()},
         "stage_manifest_path": str(manifest_path),
-        "success_marker_path": str(success_marker),
     }
 )
 

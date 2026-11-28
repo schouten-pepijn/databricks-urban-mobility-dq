@@ -1,9 +1,19 @@
 import hashlib
+import json
 from pathlib import Path
+from unittest.mock import patch
 
+import polars as pl
 import pytest
 
-from urban_mobility_dq.storage import sha256_file, verify_source_file
+from urban_mobility_dq.storage import (
+    is_batch_ready,
+    sha256_file,
+    sink_classified_taxi,
+    stage_manifest_path,
+    verify_source_file,
+    write_stage_manifest,
+)
 
 
 def write_source(
@@ -51,3 +61,96 @@ def test_verify_source_file_rejects_changed_bytes_with_same_length(
 def test_verify_source_file_rejects_missing_file(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
         verify_source_file(tmp_path / "absent.bin", 1, "0" * 64)
+
+
+def ready_payload(batch_id: str) -> dict[str, object]:
+    return {"batch_id": batch_id, "status": "ready", "outputs": {}}
+
+
+def test_write_stage_manifest_is_the_only_marker(tmp_path: Path) -> None:
+    path = write_stage_manifest(tmp_path, "b1", ready_payload("b1"))
+
+    assert path == stage_manifest_path(tmp_path, "b1")
+    assert is_batch_ready(tmp_path, "b1")
+    assert not (path.parent / "stage_manifest.json.tmp").exists()
+    assert not any(p.name == "_SUCCESS" for p in tmp_path.rglob("*"))
+
+
+def test_write_stage_manifest_refuses_a_second_write(tmp_path: Path) -> None:
+    write_stage_manifest(tmp_path, "b1", ready_payload("b1"))
+
+    with pytest.raises(FileExistsError, match="b1"):
+        write_stage_manifest(tmp_path, "b1", ready_payload("b1"))
+
+
+def test_write_stage_manifest_rejects_a_non_ready_status(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="ready"):
+        write_stage_manifest(tmp_path, "b1", {"batch_id": "b1", "status": "running"})
+
+
+def test_write_stage_manifest_rejects_a_mismatched_batch_id(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="batch_id"):
+        write_stage_manifest(tmp_path, "b1", ready_payload("other"))
+
+
+def test_is_batch_ready_is_false_without_a_ready_manifest(tmp_path: Path) -> None:
+    path = stage_manifest_path(tmp_path, "b1")
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"batch_id": "b1", "status": "running"}))
+
+    assert not is_batch_ready(tmp_path, "b1")
+    assert not is_batch_ready(tmp_path, "missing")
+
+
+def test_sink_writes_outputs_without_writing_a_marker(tmp_path: Path) -> None:
+    accepted_path, quarantine_path = sink_classified_taxi(
+        pl.DataFrame({"value": [1]}).lazy(),
+        pl.DataFrame({"value": [2]}).lazy(),
+        tmp_path,
+        "b1",
+    )
+
+    assert pl.read_parquet(accepted_path).get_column("value").to_list() == [1]
+    assert pl.read_parquet(quarantine_path).get_column("value").to_list() == [2]
+    assert not stage_manifest_path(tmp_path, "b1").exists()
+    assert not is_batch_ready(tmp_path, "b1")
+
+
+def test_sink_refuses_a_batch_with_a_ready_manifest(tmp_path: Path) -> None:
+    write_stage_manifest(tmp_path, "b1", ready_payload("b1"))
+    frame = pl.DataFrame({"value": [1]}).lazy()
+
+    with pytest.raises(FileExistsError, match="b1"):
+        sink_classified_taxi(frame, frame, tmp_path, "b1")
+
+
+def test_sink_retries_after_a_failed_attempt(tmp_path: Path) -> None:
+    accepted = pl.DataFrame({"value": [1]}).lazy()
+    invalid_quarantine = pl.DataFrame({"value": [2]}).lazy().select("missing")
+
+    with pytest.raises(pl.exceptions.ColumnNotFoundError):
+        sink_classified_taxi(accepted, invalid_quarantine, tmp_path, "b1")
+    assert not is_batch_ready(tmp_path, "b1")
+
+    accepted_path, quarantine_path = sink_classified_taxi(
+        accepted,
+        pl.DataFrame({"value": [2]}).lazy(),
+        tmp_path,
+        "b1",
+    )
+    assert pl.read_parquet(accepted_path).get_column("value").to_list() == [1]
+    assert pl.read_parquet(quarantine_path).get_column("value").to_list() == [2]
+
+
+def test_sink_propagates_a_write_failure(tmp_path: Path) -> None:
+    rows = pl.DataFrame({"value": [1]}).lazy()
+
+    with (
+        patch.object(
+            pl.LazyFrame,
+            "sink_parquet",
+            side_effect=OSError("simulated disk error"),
+        ),
+        pytest.raises(OSError, match="simulated disk error"),
+    ):
+        sink_classified_taxi(rows, rows, tmp_path, "failed-batch")

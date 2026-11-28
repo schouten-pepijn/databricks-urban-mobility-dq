@@ -1,6 +1,5 @@
 from datetime import UTC, datetime
 from pathlib import Path
-from unittest.mock import patch
 
 import polars as pl
 import pytest
@@ -10,7 +9,6 @@ from urban_mobility_dq.taxi import (
     classify_taxi,
     reconcile_taxi_row_counts,
     scan_taxi_with_identity,
-    sink_classified_taxi,
     verify_source_row_count,
 )
 
@@ -194,88 +192,6 @@ def test_valid_rows_and_negative_amount_warnings_are_accepted() -> None:
         "positive-amount": False,
     }
     assert accepted.height + quarantine.height == len(rows)
-
-
-def test_sink_classified_taxi_writes_separate_immutable_outputs(
-    tmp_path: Path,
-) -> None:
-    rows = [
-        valid_row("accepted"),
-        valid_row("quarantined", trip_distance=-1.0),
-    ]
-    accepted, quarantine = classify_rows(rows)
-
-    accepted_path, quarantine_path = sink_classified_taxi(
-        accepted.lazy(),
-        quarantine.lazy(),
-        tmp_path / "stage",
-        "test-batch",
-    )
-
-    # Read both Parquet files back to prove each output was written correctly.
-    assert pl.read_parquet(accepted_path).get_column("test_case").to_list() == [
-        "accepted"
-    ]
-    assert pl.read_parquet(quarantine_path).get_column("test_case").to_list() == [
-        "quarantined"
-    ]
-    assert (
-        tmp_path / "stage" / "_complete" / "batch_id=test-batch" / "_SUCCESS"
-    ).is_file()
-
-    # A batch's staged files are immutable, so a repeat cannot overwrite them.
-    with pytest.raises(FileExistsError, match="test-batch"):
-        sink_classified_taxi(
-            accepted.lazy(),
-            quarantine.lazy(),
-            tmp_path / "stage",
-            "test-batch",
-        )
-
-
-def test_sink_classified_taxi_retries_incomplete_batch(tmp_path: Path) -> None:
-    stage_root = tmp_path / "stage"
-    batch_id = "retry-batch"
-    accepted_path = (
-        stage_root / "accepted" / f"batch_id={batch_id}" / "part-000.parquet"
-    )
-    completion_marker = stage_root / "_complete" / f"batch_id={batch_id}" / "_SUCCESS"
-    accepted = pl.DataFrame({"value": [1]}).lazy()
-    invalid_quarantine = pl.DataFrame({"value": [2]}).lazy().select("missing")
-
-    # The second sink fails, so the first output is left uncommitted without a marker.
-    with pytest.raises(pl.exceptions.ColumnNotFoundError):
-        sink_classified_taxi(accepted, invalid_quarantine, stage_root, batch_id)
-
-    assert accepted_path.is_file()
-    assert not completion_marker.exists()
-
-    # A retry replaces leftover files and marks the batch complete after both writes.
-    accepted_path, quarantine_path = sink_classified_taxi(
-        accepted,
-        pl.DataFrame({"value": [2]}).lazy(),
-        stage_root,
-        batch_id,
-    )
-
-    assert pl.read_parquet(accepted_path).get_column("value").to_list() == [1]
-    assert pl.read_parquet(quarantine_path).get_column("value").to_list() == [2]
-    assert completion_marker.is_file()
-
-
-def test_sink_classified_taxi_propagates_write_failure(tmp_path: Path) -> None:
-    rows = pl.DataFrame({"value": [1]}).lazy()
-
-    # Simulate a filesystem failure and ensure callers see the original error.
-    with (
-        patch.object(
-            pl.LazyFrame,
-            "sink_parquet",
-            side_effect=OSError("simulated disk error"),
-        ),
-        pytest.raises(OSError, match="simulated disk error"),
-    ):
-        sink_classified_taxi(rows, rows, tmp_path / "stage", "failed-batch")
 
 
 def test_reconcile_taxi_row_counts_accepts_balanced_files(tmp_path: Path) -> None:
