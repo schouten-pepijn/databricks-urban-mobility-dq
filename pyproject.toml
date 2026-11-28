@@ -14,7 +14,7 @@ dependencies = [
 ]
 
 [project.scripts]
-urban-mobility-dq = "urban_mobility_dq:main"
+urban-mobility-dq = "urban_mobility_dq.cli:run"
 
 [build-system]
 requires = ["uv_build>=0.12.23,<0.13.0"]
