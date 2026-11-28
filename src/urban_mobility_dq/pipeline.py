@@ -97,8 +97,14 @@ def publish_batch(
         return Decision(BatchStatus.PUBLISHED, None)
 
     include_quarantine = expected.quarantined_rows > 0
-    for statement in copy_into_statements(record.batch_id, include_quarantine):
-        runner(statement)
+    try:
+        for statement in copy_into_statements(record.batch_id, include_quarantine):
+            runner(statement)
+    except Exception as error:
+        # A failed load is still a batch outcome: record it so it stays visible.
+        failure = Decision(BatchStatus.FAILED, f"load_error:{type(error).__name__}")
+        runner(merge_registry_statement(record, failure, None))
+        raise
 
     outcomes = [
         run_check(runner, name, sql, value)

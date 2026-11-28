@@ -174,3 +174,25 @@ def test_an_empty_quarantine_is_not_loaded_but_still_checked() -> None:
     copies = [s for s in warehouse.writes() if s.startswith("COPY")]
     assert len(copies) == 3
     assert not any("quarantine_trip" in s for s in copies)
+
+
+def test_a_failed_load_is_recorded_as_failed_and_not_published() -> None:
+    class BrokenLoad(FakeWarehouse):
+        def __call__(self, sql: str) -> list[dict[str, object]]:
+            if sql.startswith("COPY INTO"):
+                self.statements.append(sql)
+                raise RuntimeError("volume path not found")
+            return super().__call__(sql)
+
+    warehouse = BrokenLoad(counts=counts_matching(EXPECTED))
+
+    with pytest.raises(RuntimeError, match="volume path not found"):
+        publish_batch(warehouse, record(), EXPECTED, PUBLISHED_AT)
+
+    merges = [s for s in warehouse.writes() if s.startswith("MERGE")]
+    assert len(merges) == 1
+    assert "'failed'" in merges[0]
+    assert "'load_error:RuntimeError'" in merges[0]
+    assert "published_at_utc = NULL" in merges[0]
+    # No control query ran against a batch that never finished loading.
+    assert not any("AS value" in s for s in warehouse.statements)
