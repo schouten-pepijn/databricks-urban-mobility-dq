@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from typing import Any
 
 import polars as pl
 
@@ -113,3 +114,21 @@ def sink_classified_taxi(
     quarantine.sink_parquet(quarantine_path)
 
     return accepted_path, quarantine_path
+
+
+def write_parquet(frame: pl.LazyFrame, path: Path) -> dict[str, Any]:
+    """Write one stage output, read it back, and return its manifest fields."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    expected_schema = frame.collect_schema()
+    frame.sink_parquet(path)
+
+    readback = pl.scan_parquet(path)
+    actual_schema = readback.collect_schema()
+    if list(actual_schema.items()) != list(expected_schema.items()):
+        raise ValueError(f"Parquet schema changed after writing {path.name}")
+
+    return {
+        "rows": int(readback.select(pl.len()).collect().item()),
+        "sha256": sha256_file(path),
+        "schema": [{"column": c, "type": str(t)} for c, t in actual_schema.items()],
+    }

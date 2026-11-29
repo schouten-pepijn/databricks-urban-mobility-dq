@@ -1,8 +1,7 @@
 """Command-line entry point for the Databricks Job.
 
-Publishes one staged batch. The batch must already be on the volume with a
-ready stage manifest. Staging (the Polars transforms) is not part of this
-entry point yet.
+Stages the batch if it is not already ready, then publishes it. A dry run only
+reads and checks the manifests: it stages nothing and runs no SQL.
 """
 
 import argparse
@@ -14,10 +13,13 @@ from pathlib import Path
 from typing import Any
 
 from urban_mobility_dq.batch import build_batch_id
-from urban_mobility_dq.pipeline import ExpectedCounts, publish_batch
+from urban_mobility_dq.pipeline import ExpectedCounts, publish_batch, stage_batch
 from urban_mobility_dq.publish import BatchRecord, BatchStatus
+from urban_mobility_dq.storage import is_batch_ready
 from urban_mobility_dq.warehouse import STAGE_ROOT, SqlRunner
 
+RAW_ROOT = "/Volumes/mobility_lab/urban_dq_dev/landing/raw"
+CONTRACT = "/Volumes/mobility_lab/urban_dq_dev/landing/manifests/taxi_v1.yaml"
 MONTH_PATTERN = re.compile(r"\d{4}-\d{2}")
 
 
@@ -97,6 +99,8 @@ def spark_runner() -> SqlRunner:
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="urban-mobility-dq")
+    parser.add_argument("--raw-root", type=Path, default=Path(RAW_ROOT))
+    parser.add_argument("--contract", type=Path, default=Path(CONTRACT))
     parser.add_argument("--source-month", required=True, help="For example 2024-01.")
     parser.add_argument(
         "--manifest", type=Path, required=True, help="Path to source_manifest.json."
@@ -122,6 +126,20 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def run(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
+
+    source = load_json_object(args.manifest)
+    batch_id = build_batch_id(
+        source_month=args.source_month,
+        taxi_sha256=source["taxi"]["sha256"],
+        weather_sha256=source["weather"]["sha256"],
+        contract_version=source["contract_version"],
+    )
+    # A dry run must not write anything, and a rerun must not restage a ready batch.
+    if not args.dry_run and not is_batch_ready(args.stage_root, batch_id):
+        stage_batch(
+            source, args.source_month, args.raw_root, args.stage_root, args.contract
+        )
+
     record, expected = plan_publication(
         manifest_path=args.manifest,
         stage_root=args.stage_root,

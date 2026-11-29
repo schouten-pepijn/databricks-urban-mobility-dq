@@ -1,4 +1,5 @@
 import json
+from datetime import datetime
 from pathlib import Path
 
 import polars as pl
@@ -122,3 +123,23 @@ def summarize_weather_metrics(
         "temperature_null_hours": temperature_null_hours,
         "precipitation_null_hours": precipitation_null_hours,
     }
+
+
+def check_weather_window(
+    weather: pl.DataFrame,
+    first_utc: datetime,
+    last_utc: datetime,
+) -> None:
+    """Fail unless the weather hours are exactly the requested contiguous window."""
+    # Compare epoch seconds: converting UTC columns to Python datetimes needs the
+    # system time zone database, which Windows does not ship.
+    epochs = weather.get_column("weather_hour_utc").dt.epoch("s").sort()
+    expected = int((last_utc - first_utc).total_seconds() // 3600) + 1
+    if weather.height != expected:
+        raise ValueError(f"Expected {expected} weather hours, found {weather.height}.")
+    if epochs[0] != int(first_utc.timestamp()) or epochs[-1] != int(
+        last_utc.timestamp()
+    ):
+        raise ValueError("Weather range is outside the requested window.")
+    if not (epochs.diff().drop_nulls() == 3600).all():
+        raise ValueError("Weather hours are not contiguous.")

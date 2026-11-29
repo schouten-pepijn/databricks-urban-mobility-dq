@@ -1,8 +1,14 @@
 """Orchestration: the only module that connects pure decisions to the warehouse."""
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
 
+import polars as pl
+
+from urban_mobility_dq.batch import build_batch_id
+from urban_mobility_dq.contracts import validate_file_schema
 from urban_mobility_dq.publish import (
     BatchRecord,
     BatchStatus,
@@ -11,6 +17,26 @@ from urban_mobility_dq.publish import (
     decide_publication,
     precheck_registry,
 )
+from urban_mobility_dq.quality import summarize_row_metrics
+from urban_mobility_dq.staging import (
+    project_dq_metrics,
+    project_quarantine_trip,
+    project_silver_trip,
+    project_weather_hour,
+)
+from urban_mobility_dq.storage import (
+    is_batch_ready,
+    stage_manifest_path,
+    verify_source_file,
+    write_parquet,
+    write_stage_manifest,
+)
+from urban_mobility_dq.taxi import (
+    add_utc_timestamps,
+    classify_taxi,
+    scan_taxi_with_identity,
+    verify_source_row_count,
+)
 from urban_mobility_dq.warehouse import (
     SCHEMA,
     SqlRunner,
@@ -18,6 +44,12 @@ from urban_mobility_dq.warehouse import (
     fetch_registry_state,
     merge_registry_statement,
     run_check,
+)
+from urban_mobility_dq.weather import (
+    check_weather_window,
+    join_taxi_weather,
+    load_weather,
+    summarize_weather_metrics,
 )
 
 
@@ -122,3 +154,149 @@ def publish_batch(
         )
     )
     return decision
+
+
+def month_bounds(source_month: str) -> tuple[datetime, datetime]:
+    start = datetime.strptime(source_month, "%Y-%m")
+    end = datetime(start.year + (start.month == 12), start.month % 12 + 1, 1)
+    return start, end
+
+
+def stage_batch(
+    source: dict[str, Any],
+    source_month: str,
+    raw_root: Path,
+    stage_root: Path,
+    contract_path: Path,
+) -> str:
+    """Verify the raw sources, build the four stage outputs, and mark them ready."""
+    if source.get("source_month") != source_month:
+        raise ValueError(
+            f"Manifest is for {source.get('source_month')}, not {source_month}."
+        )
+
+    taxi_info = source["taxi"]
+    weather_info = source["weather"]
+    contract_version = source["contract_version"]
+    batch_id = build_batch_id(
+        source_month=source_month,
+        taxi_sha256=taxi_info["sha256"],
+        weather_sha256=weather_info["sha256"],
+        contract_version=contract_version,
+    )
+    if is_batch_ready(stage_root, batch_id):
+        raise FileExistsError(f"Staging batch is already complete: {batch_id}")
+
+    taxi_path = (
+        raw_root
+        / "taxi"
+        / f"sha256={taxi_info['sha256'].upper()}"
+        / taxi_info["file_name"]
+    )
+    weather_path = (
+        raw_root
+        / "weather"
+        / f"sha256={weather_info['sha256'].upper()}"
+        / weather_info["file_name"]
+    )
+    verify_source_file(taxi_path, taxi_info["bytes"], taxi_info["sha256"])
+    verify_source_file(weather_path, weather_info["bytes"], weather_info["sha256"])
+    raw_rows = verify_source_row_count(taxi_path, taxi_info["rows"])
+    validate_file_schema(taxi_path, contract_path)
+
+    month_start, month_end = month_bounds(source_month)
+    weather = load_weather(weather_path)
+    check_weather_window(
+        weather,
+        month_start.replace(tzinfo=UTC),
+        month_end.replace(hour=23, tzinfo=UTC),
+    )
+
+    taxi = scan_taxi_with_identity(
+        taxi_path, source_sha256=taxi_info["sha256"], batch_id=batch_id
+    )
+    accepted, quarantine = classify_taxi(
+        add_utc_timestamps(taxi, "America/New_York"), month_start, month_end
+    )
+    accepted_rows = accepted.select(pl.len()).collect().item()
+    quarantine_rows = quarantine.select(pl.len()).collect().item()
+    joined = join_taxi_weather(accepted, weather).collect()
+    if joined.height != accepted_rows:
+        raise ValueError(
+            f"Weather join changed the accepted row count: {accepted_rows} -> {joined.height}"
+        )
+
+    row_metrics = summarize_row_metrics(
+        raw_rows=raw_rows,
+        accepted_rows=accepted_rows,
+        quarantined_rows=quarantine_rows,
+        distinct_trip_keys=joined.get_column("trip_key").n_unique(),
+    )
+    if (
+        row_metrics["row_reconciliation_gap"] != 0
+        or row_metrics["duplicate_trip_keys"] != 0
+    ):
+        raise ValueError(f"Row metrics block staging: {row_metrics}")
+
+    weather_hours = (
+        joined.filter(pl.col("weather_match")).get_column("pickup_hour_utc").n_unique()
+    )
+    batch_metrics = {**row_metrics, **summarize_weather_metrics(joined)}
+    outputs = {
+        "accepted": project_silver_trip(joined.lazy()),
+        "quarantine": project_quarantine_trip(quarantine, contract_version),
+        "weather": project_weather_hour(
+            weather=weather,
+            batch_id=batch_id,
+            latitude=float(weather_info["latitude_requested"]),
+            longitude=float(weather_info["longitude_requested"]),
+            required_hours=joined.get_column("pickup_hour_utc").unique(),
+        ),
+        "metrics": project_dq_metrics(
+            metrics=batch_metrics,
+            batch_id=batch_id,
+            measured_at_utc=datetime.now(UTC),
+        ),
+    }
+    expected_rows = {
+        "accepted": accepted_rows,
+        "quarantine": quarantine_rows,
+        "weather": weather_hours,
+        "metrics": len(batch_metrics),
+    }
+    paths = {
+        name: stage_root / name / f"batch_id={batch_id}" / "part-000.parquet"
+        for name in outputs
+    }
+    existing = [str(p) for p in paths.values() if p.exists()]
+    if existing or stage_manifest_path(stage_root, batch_id).exists():
+        raise FileExistsError(
+            f"Staging artifacts already exist for {batch_id}: {existing}"
+        )
+
+    entries: dict[str, dict[str, Any]] = {}
+    for name, frame in outputs.items():
+        entry = write_parquet(frame, paths[name])
+        if entry["rows"] != expected_rows[name]:
+            raise ValueError(
+                f"{name}: expected {expected_rows[name]} rows, wrote {entry['rows']}"
+            )
+        entries[name] = {
+            "path": paths[name].relative_to(stage_root).as_posix(),
+            **entry,
+        }
+
+    write_stage_manifest(
+        stage_root,
+        batch_id,
+        {
+            "batch_id": batch_id,
+            "source_month": source_month,
+            "contract_version": contract_version,
+            "taxi_sha256": taxi_info["sha256"],
+            "weather_sha256": weather_info["sha256"],
+            "status": "ready",
+            "outputs": entries,
+        },
+    )
+    return batch_id
