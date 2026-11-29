@@ -1,0 +1,44 @@
+bundle:
+  name: urban_mobility_dq
+
+variables:
+  git_commit:
+    default: "unknown"
+
+artifacts:
+  wheel:
+    type: whl
+    build: uv build --wheel
+    path: .
+
+resources:
+  jobs:
+    mobility_batch:
+      name: urban-mobility-dq
+      max_concurrent_runs: 1
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "5" # Python 3.12.3, per the Databricks environment versions table
+            dependencies:
+              - /Volumes/mobility_lab/urban_dq_dev/landing/wheels/urban_mobility_dq-0.3.0-py3-none-any.whl
+      tasks:
+        - task_key: publish
+          environment_key: default
+          python_wheel_task:
+            package_name: urban_mobility_dq
+            entry_point: run
+            parameters:
+              - --source-month
+              - "2024-01"
+              - --manifest
+              - /Volumes/mobility_lab/urban_dq_dev/landing/manifests/source_manifest.json
+              - --git-commit
+              - ${var.git_commit}
+              - --job-run-id
+              - "{{job.run_id}}" # step 6 in the table
+
+targets:
+  dev:
+    mode: development
+    default: true
