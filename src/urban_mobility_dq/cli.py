@@ -13,7 +13,13 @@ from pathlib import Path
 from typing import Any
 
 from urban_mobility_dq.batch import build_batch_id
-from urban_mobility_dq.pipeline import ExpectedCounts, publish_batch, stage_batch
+from urban_mobility_dq.pipeline import (
+    ExpectedCounts,
+    batch_record_from_source,
+    publish_batch,
+    record_stage_failure,
+    stage_batch,
+)
 from urban_mobility_dq.publish import BatchRecord, BatchStatus
 from urban_mobility_dq.storage import is_batch_ready
 from urban_mobility_dq.warehouse import STAGE_ROOT, SqlRunner
@@ -128,17 +134,23 @@ def run(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
 
     source = load_json_object(args.manifest)
-    batch_id = build_batch_id(
-        source_month=args.source_month,
-        taxi_sha256=source["taxi"]["sha256"],
-        weather_sha256=source["weather"]["sha256"],
-        contract_version=source["contract_version"],
+    stage_record = batch_record_from_source(
+        source,
+        args.source_month,
+        datetime.now(UTC),
+        args.git_commit,
+        args.job_run_id,
     )
     # A dry run must not write anything, and a rerun must not restage a ready batch.
-    if not args.dry_run and not is_batch_ready(args.stage_root, batch_id):
-        stage_batch(
-            source, args.source_month, args.raw_root, args.stage_root, args.contract
-        )
+    if not args.dry_run and not is_batch_ready(args.stage_root, stage_record.batch_id):
+        try:
+            stage_batch(
+                source, args.source_month, args.raw_root, args.stage_root, args.contract
+            )
+        except Exception as error:
+            # A failed stage is a batch outcome too: register it, then fail the run.
+            record_stage_failure(spark_runner(), stage_record, error)
+            raise
 
     record, expected = plan_publication(
         manifest_path=args.manifest,

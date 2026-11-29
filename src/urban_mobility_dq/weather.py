@@ -125,6 +125,10 @@ def summarize_weather_metrics(
     }
 
 
+class WeatherWindowError(ValueError):
+    """The weather response does not cover exactly the requested hours."""
+
+
 def check_weather_window(
     weather: pl.DataFrame,
     first_utc: datetime,
@@ -136,10 +140,12 @@ def check_weather_window(
     epochs = weather.get_column("weather_hour_utc").dt.epoch("s").sort()
     expected = int((last_utc - first_utc).total_seconds() // 3600) + 1
     if weather.height != expected:
-        raise ValueError(f"Expected {expected} weather hours, found {weather.height}.")
+        raise WeatherWindowError(
+            f"Expected {expected} weather hours, found {weather.height}."
+        )
     if epochs[0] != int(first_utc.timestamp()) or epochs[-1] != int(
         last_utc.timestamp()
     ):
-        raise ValueError("Weather range is outside the requested window.")
+        raise WeatherWindowError("Weather range is outside the requested window.")
     if not (epochs.diff().drop_nulls() == 3600).all():
-        raise ValueError("Weather hours are not contiguous.")
+        raise WeatherWindowError("Weather hours are not contiguous.")

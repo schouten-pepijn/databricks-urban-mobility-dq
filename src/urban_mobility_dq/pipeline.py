@@ -156,6 +156,39 @@ def publish_batch(
     return decision
 
 
+def batch_record_from_source(
+    source: dict[str, Any],
+    source_month: str,
+    started_at_utc: datetime,
+    git_commit: str | None = None,
+    job_run_id: str | None = None,
+) -> BatchRecord:
+    """Build the registry record for a batch from its source manifest alone."""
+    return BatchRecord(
+        batch_id=build_batch_id(
+            source_month=source_month,
+            taxi_sha256=source["taxi"]["sha256"],
+            weather_sha256=source["weather"]["sha256"],
+            contract_version=source["contract_version"],
+        ),
+        source_month=source_month,
+        contract_version=source["contract_version"],
+        taxi_sha256=source["taxi"]["sha256"],
+        weather_sha256=source["weather"]["sha256"],
+        started_at_utc=started_at_utc,
+        git_commit=git_commit,
+        job_run_id=job_run_id,
+    )
+
+
+def record_stage_failure(
+    runner: SqlRunner, record: BatchRecord, error: Exception
+) -> None:
+    """Register a batch that could not be staged, so the failure stays visible."""
+    failure = Decision(BatchStatus.FAILED, f"stage_error:{type(error).__name__}")
+    runner(merge_registry_statement(record, failure, None))
+
+
 def month_bounds(source_month: str) -> tuple[datetime, datetime]:
     start = datetime.strptime(source_month, "%Y-%m")
     end = datetime(start.year + (start.month == 12), start.month % 12 + 1, 1)
