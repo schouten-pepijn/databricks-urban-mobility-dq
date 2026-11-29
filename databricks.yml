@@ -21,7 +21,10 @@ resources:
           spec:
             environment_version: "5" # Python 3.12.3, per the Databricks environment versions table
             dependencies:
-              - /Volumes/mobility_lab/urban_dq_dev/landing/wheels/urban_mobility_dq-0.3.1-py3-none-any.whl
+              - polars==2.0.0
+              - pyarrow==26.0.0
+              - pyyaml==6.0.3
+              - /Volumes/mobility_lab/urban_dq_dev/landing/wheels/urban_mobility_dq-0.3.2-py3-none-any.whl
       tasks:
         - task_key: publish
           environment_key: default
