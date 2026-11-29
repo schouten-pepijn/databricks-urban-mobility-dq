@@ -1,5 +1,5 @@
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import polars as pl
@@ -7,6 +7,7 @@ import pytest
 
 from urban_mobility_dq.taxi import add_utc_timestamps
 from urban_mobility_dq.weather import (
+    check_weather_window,
     join_taxi_weather,
     load_weather,
     summarize_weather_metrics,
@@ -268,3 +269,25 @@ def test_summarize_weather_metrics_counts_missing_hours_and_null_values() -> Non
         "temperature_null_hours": 1,
         "precipitation_null_hours": 0,
     }
+
+
+def hourly_weather(first: datetime, hours: int) -> pl.DataFrame:
+    times = [first + timedelta(hours=i) for i in range(hours)]
+    return pl.DataFrame({"weather_hour_utc": times}).with_columns(
+        pl.col("weather_hour_utc").dt.replace_time_zone("UTC")
+    )
+
+
+def test_check_weather_window_accepts_the_exact_window() -> None:
+    first = datetime(2024, 1, 1, tzinfo=UTC)
+    last = datetime(2024, 1, 1, 3, tzinfo=UTC)
+
+    check_weather_window(hourly_weather(datetime(2024, 1, 1), 4), first, last)
+
+
+def test_check_weather_window_rejects_a_missing_hour() -> None:
+    first = datetime(2024, 1, 1, tzinfo=UTC)
+    last = datetime(2024, 1, 1, 3, tzinfo=UTC)
+
+    with pytest.raises(ValueError, match="Expected 4 weather hours"):
+        check_weather_window(hourly_weather(datetime(2024, 1, 1), 3), first, last)

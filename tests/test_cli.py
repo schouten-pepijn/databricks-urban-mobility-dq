@@ -157,3 +157,29 @@ def test_a_blocked_batch_exits_with_a_failure_code(
         )
 
     assert exit_info.value.code == 1
+
+
+def test_a_dry_run_never_stages_a_batch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    manifest_path, stage_root = write_inputs(tmp_path, status=None)
+
+    def forbidden(*args: object, **kwargs: object) -> str:
+        raise AssertionError("a dry run must not stage a batch")
+
+    monkeypatch.setattr(cli, "stage_batch", forbidden)
+
+    # Nothing is staged, so the dry run has nothing to check and must fail cleanly.
+    with pytest.raises(FileNotFoundError, match="No stage manifest"):
+        cli.run(
+            [
+                "--source-month",
+                "2024-01",
+                "--manifest",
+                str(manifest_path),
+                "--stage-root",
+                str(stage_root),
+                "--dry-run",
+            ]
+        )
