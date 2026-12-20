@@ -193,6 +193,24 @@ manifest exists that is not ready. Look at `stage/<output>/batch_id=<ID>/` and
 parameters. The failed registry row then becomes `published`. Both cases have been run on the
 workspace.
 
+## 7a. Alerts
+
+Two alerts exist, both deployed by `task deploy`:
+
+- **Job failure email.** Any failed run (a staging error, a failed load, a blocked batch, a
+  missing manifest) emails the user who deployed. Open the run, then the registry
+  (section 6), and follow section 7.
+- **Daily alert, 07:00 Europe/Amsterdam.** It fires when the newest batch of any source month
+  is `failed` or `blocked`, and reminds once a day while that stays true. It returns to normal
+  when that month's newest batch publishes. It counts months, not runs, so an old failure
+  that a later batch replaced does not keep it firing.
+
+The address comes from the `alert_email` bundle variable. `task deploy` sets it to the user
+who deploys, so no address is stored in Git. Deploying with plain `databricks bundle deploy`
+uses a placeholder address and the emails go nowhere, so always deploy with the task.
+
+To silence the daily alert, set `pause_status: PAUSED` in `databricks.yml` and deploy again.
+
 ## 8. Failure drills
 
 `--stop-after silver_load` stops after the first load (silver only). `--stop-after checks`
@@ -219,6 +237,6 @@ double, and the registry has one `published` row. All four drills have been run 
 - The wheel is copied to the volume by `task deploy` and the path in `databricks.yml` carries
   the version. A version-independent path is a possible extension.
 - There is no local staging path: staging runs in the Job. The tests cover the logic.
-- No alerts, freshness checks or cost tracking.
+- Alerts go to one address (the deploying user). There are no freshness checks or cost tracking.
 - One source month per run. New months are added by hand (section 4).
 - TLC and Open-Meteo data are for personal, non-commercial use. See `docs/evidence/source_rights.md`.
