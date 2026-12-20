@@ -113,6 +113,8 @@ tasks:
         sh: uv version --short
       COMMIT:
         sh: git rev-parse HEAD
+      ALERT_EMAIL:
+        sh: databricks current-user me --profile databricks-dev -o json | uv run python -c "import json,sys; print(json.load(sys.stdin)['userName'])"
     preconditions:
       - sh: uv run python -c "import sys; sys.exit('urban_mobility_dq-{{.VERSION}}-py3-none-any.whl' not in open('databricks.yml', encoding='utf-8').read())"
         msg: "databricks.yml does not point at the wheel for the current version."
@@ -121,8 +123,8 @@ tasks:
       - task: test
       - uv build --wheel
       - databricks fs cp dist/urban_mobility_dq-{{.VERSION}}-py3-none-any.whl dbfs:/Volumes/mobility_lab/urban_dq_dev/landing/wheels/urban_mobility_dq-{{.VERSION}}-py3-none-any.whl --overwrite --profile databricks-dev
-      - databricks bundle validate -t dev --profile databricks-dev
-      - databricks bundle deploy -t dev --profile databricks-dev --var git_commit={{.COMMIT}}
+      - databricks bundle validate -t dev --profile databricks-dev --var alert_email={{.ALERT_EMAIL}}
+      - databricks bundle deploy -t dev --profile databricks-dev --var git_commit={{.COMMIT}} --var alert_email={{.ALERT_EMAIL}}
 
   # Maintenance
   lock:

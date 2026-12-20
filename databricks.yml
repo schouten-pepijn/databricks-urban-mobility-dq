@@ -4,6 +4,12 @@ bundle:
 variables:
   git_commit:
     default: "unknown"
+  alert_email:
+    description: Who gets the failure email and the alert. `task deploy` fills in the deploying user. The default is a placeholder that goes nowhere, so deploy with the task.
+    default: "unset@example.invalid"
+  warehouse_id:
+    description: SQL warehouse that runs the alert query.
+    default: "8e5edd73fdb26e89"
 
 artifacts:
   wheel:
@@ -12,10 +18,50 @@ artifacts:
     path: .
 
 resources:
+  alerts:
+    unresolved_batches:
+      display_name: urban-mobility-dq unresolved batches
+      custom_summary: A source month's newest batch did not publish
+      custom_description: The newest batch of at least one source month is failed or blocked. Check batch_registry and follow the runbook.
+      # Counts source months whose newest registered batch did not publish. The Job
+      # emails when a run fails; this is the daily reminder while that is unresolved.
+      query_text: |
+        SELECT COUNT(*) AS unresolved_months
+        FROM (
+          SELECT
+            status,
+            ROW_NUMBER() OVER (
+              PARTITION BY source_month
+              ORDER BY started_at_utc DESC, batch_id DESC
+            ) AS batch_rank
+          FROM mobility_lab.urban_dq_dev.batch_registry
+        )
+        WHERE batch_rank = 1 AND status <> 'published'
+      warehouse_id: ${var.warehouse_id}
+      schedule:
+        quartz_cron_schedule: "0 0 7 * * ?"
+        timezone_id: Europe/Amsterdam
+        pause_status: UNPAUSED
+      evaluation:
+        source:
+          name: unresolved_months
+        comparison_operator: GREATER_THAN
+        threshold:
+          value:
+            double_value: 0
+        empty_result_state: UNKNOWN
+        notification:
+          notify_on_ok: false
+          retrigger_seconds: 86400
+          subscriptions:
+            - user_email: ${var.alert_email}
   jobs:
     mobility_batch:
       name: urban-mobility-dq
       max_concurrent_runs: 1
+      email_notifications:
+        on_failure:
+          - ${var.alert_email}
       environments:
         - environment_key: default
           spec:
