@@ -1,6 +1,12 @@
 import re
 from pathlib import Path
 
+from urban_mobility_dq.quality import (
+    MAX_QUARANTINE_RATE,
+    MIN_TRIP_WEATHER_MATCH_RATE,
+    MIN_WEATHER_HOUR_COMPLETENESS,
+)
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SQL_PATH = REPO_ROOT / "sql" / "quality_checks.sql"
 
@@ -39,13 +45,12 @@ def test_the_report_reads_every_table_it_depends_on() -> None:
         assert f"mobility_lab.urban_dq_dev.{table}" in code
 
 
-def test_policy_thresholds_match_the_plan() -> None:
+def test_policy_thresholds_match_the_gate() -> None:
     code = sql_without_comments()
 
-    # Sprint 5 table: quarantine < 5%, weather match >= 99%, completeness 100%.
-    assert "0.05 AS max_quarantine_rate" in code
-    assert "0.99 AS min_trip_weather_match_rate" in code
-    assert "1.0 AS min_weather_hour_completeness" in code
+    assert f"{MAX_QUARANTINE_RATE} AS max_quarantine_rate" in code
+    assert f"{MIN_TRIP_WEATHER_MATCH_RATE} AS min_trip_weather_match_rate" in code
+    assert f"{MIN_WEATHER_HOUR_COMPLETENESS} AS min_weather_hour_completeness" in code
 
 
 def test_missing_measurements_are_never_passes() -> None:

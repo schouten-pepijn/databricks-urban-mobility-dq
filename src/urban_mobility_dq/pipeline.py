@@ -17,7 +17,11 @@ from urban_mobility_dq.publish import (
     decide_publication,
     precheck_registry,
 )
-from urban_mobility_dq.quality import summarize_row_metrics
+from urban_mobility_dq.quality import (
+    MAX_QUARANTINE_RATE,
+    MIN_TRIP_WEATHER_MATCH_RATE,
+    summarize_row_metrics,
+)
 from urban_mobility_dq.staging import (
     project_dq_metrics,
     project_quarantine_trip,
@@ -90,9 +94,14 @@ def build_checks(
         f"SELECT (SELECT COUNT(*) FROM {silver} WHERE batch_id = {quoted}) "
         f"+ (SELECT COUNT(*) FROM {quarantine} WHERE batch_id = {quoted}) AS value"
     )
-    matched_rows = (
-        f"SELECT COUNT(*) AS value FROM {silver} "
-        f"WHERE batch_id = {quoted} AND weather_match"
+    weather_match_rate = (
+        "SELECT CASE WHEN SUM(CASE WHEN weather_match THEN 1 ELSE 0 END) "
+        f">= {MIN_TRIP_WEATHER_MATCH_RATE} * COUNT(*) THEN 1 ELSE 0 END AS value "
+        f"FROM {silver} WHERE batch_id = {quoted}"
+    )
+    quarantine_rate = (
+        f"SELECT CASE WHEN COUNT(*) <= {MAX_QUARANTINE_RATE} * {expected.raw_rows} "
+        f"THEN 1 ELSE 0 END AS value FROM {quarantine} WHERE batch_id = {quoted}"
     )
     weather_hours = (
         f"SELECT COUNT(DISTINCT weather_hour_utc) AS value FROM {weather} "
@@ -109,10 +118,11 @@ def build_checks(
         ("distinct_trip_keys", distinct_keys, expected.accepted_rows),
         ("quarantine_rows", quarantine_rows, expected.quarantined_rows),
         ("row_reconciliation", reconciliation, expected.raw_rows),
-        ("matched_rows", matched_rows, expected.accepted_rows),
+        ("weather_match_rate", weather_match_rate, 1),
         ("weather_hours", weather_hours, expected.weather_hours),
         ("weather_duplicate_keys", weather_duplicates, 0),
         ("metric_rows", metric_rows, expected.metric_rows),
+        ("quarantine_rate", quarantine_rate, 1),
     ]
 
 

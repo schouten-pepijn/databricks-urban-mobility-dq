@@ -61,10 +61,11 @@ def counts_matching(expected: ExpectedCounts) -> list[int]:
         expected.accepted_rows,
         expected.quarantined_rows,
         expected.raw_rows,
-        expected.accepted_rows,
+        1,  # weather_match_rate: 1 means within policy
         expected.weather_hours,
         0,
         expected.metric_rows,
+        1,  # quarantine_rate: 1 means within policy
     ]
 
 

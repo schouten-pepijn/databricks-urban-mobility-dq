@@ -1,3 +1,10 @@
+# Policy 1.0.0. sql/quality_checks.sql must use the same values; a test checks it.
+MAX_QUARANTINE_RATE = 0.05
+MIN_TRIP_WEATHER_MATCH_RATE = 0.99
+# The gate requires 100% here through the exact weather_hours check.
+MIN_WEATHER_HOUR_COMPLETENESS = 1.0
+
+
 def summarize_row_metrics(
     raw_rows: int,
     accepted_rows: int,

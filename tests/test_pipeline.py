@@ -4,6 +4,10 @@ import pytest
 
 from urban_mobility_dq.pipeline import ExpectedCounts, build_checks, publish_batch
 from urban_mobility_dq.publish import BatchConflictError, BatchRecord, BatchStatus
+from urban_mobility_dq.quality import (
+    MAX_QUARANTINE_RATE,
+    MIN_TRIP_WEATHER_MATCH_RATE,
+)
 
 PUBLISHED_AT = datetime(2026, 11, 28, 13, 0, tzinfo=UTC)
 EXPECTED = ExpectedCounts(
@@ -63,10 +67,11 @@ def counts_matching(expected: ExpectedCounts) -> list[int]:
         expected.accepted_rows,
         expected.quarantined_rows,
         expected.raw_rows,
-        expected.accepted_rows,
+        1,  # weather_match_rate: 1 means within policy
         expected.weather_hours,
         0,
         expected.metric_rows,
+        1,  # quarantine_rate: 1 means within policy
     ]
 
 
@@ -78,10 +83,11 @@ def test_check_order_and_names_are_fixed() -> None:
         "distinct_trip_keys",
         "quarantine_rows",
         "row_reconciliation",
-        "matched_rows",
+        "weather_match_rate",
         "weather_hours",
         "weather_duplicate_keys",
         "metric_rows",
+        "quarantine_rate",
     ]
 
 
@@ -196,3 +202,38 @@ def test_a_failed_load_is_recorded_as_failed_and_not_published() -> None:
     assert "published_at_utc = NULL" in merges[0]
     # No control query ran against a batch that never finished loading.
     assert not any("AS value" in s for s in warehouse.statements)
+
+
+def test_a_weather_match_below_the_threshold_blocks_publication() -> None:
+    counts = counts_matching(EXPECTED)
+    counts[4] = 0  # weather_match_rate check fails
+
+    decision = publish_batch(
+        FakeWarehouse(counts=counts), record(), EXPECTED, PUBLISHED_AT
+    )
+
+    assert decision.status is BatchStatus.BLOCKED
+    assert decision.error_code == "check_failed:weather_match_rate"
+
+
+def test_a_quarantine_rate_above_the_threshold_blocks_publication() -> None:
+    counts = counts_matching(EXPECTED)
+    counts[8] = 0  # quarantine_rate check fails
+
+    decision = publish_batch(
+        FakeWarehouse(counts=counts), record(), EXPECTED, PUBLISHED_AT
+    )
+
+    assert decision.status is BatchStatus.BLOCKED
+    assert decision.error_code == "check_failed:quarantine_rate"
+
+
+def test_the_threshold_checks_use_the_policy_constants() -> None:
+    checks = {name: sql for name, sql, _ in build_checks("b1", EXPECTED)}
+
+    assert (
+        f">= {MIN_TRIP_WEATHER_MATCH_RATE} * COUNT(*)" in checks["weather_match_rate"]
+    )
+    assert (
+        f"<= {MAX_QUARANTINE_RATE} * {EXPECTED.raw_rows}" in checks["quarantine_rate"]
+    )
