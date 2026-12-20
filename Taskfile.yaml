@@ -108,6 +108,27 @@ tasks:
     cmds:
       - uv build
 
+  # Deployment
+  deploy:
+    desc: Deploy the bundle to dev with the current commit; refuses a dirty tree
+    vars:
+      VERSION:
+        sh: uv version --short
+      COMMIT:
+        sh: git rev-parse HEAD
+    preconditions:
+      - sh: test -z "$(git status --porcelain)"
+        msg: "Working tree is not clean. Commit first, so the registry records the real commit."
+      - sh: grep -q "urban_mobility_dq-{{.VERSION}}-py3-none-any.whl" databricks.yml
+        msg: "databricks.yml does not point at the wheel for the current version."
+    cmds:
+      - task: check
+      - task: test
+      - uv build --wheel
+      - databricks fs cp dist/urban_mobility_dq-{{.VERSION}}-py3-none-any.whl dbfs:/Volumes/mobility_lab/urban_dq_dev/landing/wheels/urban_mobility_dq-{{.VERSION}}-py3-none-any.whl --overwrite --profile databricks-dev
+      - databricks bundle validate -t dev --profile databricks-dev
+      - databricks bundle deploy -t dev --profile databricks-dev --var git_commit={{.COMMIT}}
+
   # Maintenance
   lock:
     desc: Update dependency lockfile
