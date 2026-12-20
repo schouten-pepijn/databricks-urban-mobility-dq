@@ -33,6 +33,8 @@ def test_the_unresolved_batches_alert_is_scheduled_and_notifies() -> None:
     assert alert["evaluation"]["comparison_operator"] == "GREATER_THAN"
     assert alert["evaluation"]["threshold"]["value"]["double_value"] == 0
     assert alert["evaluation"]["source"]["name"] == "unresolved_months"
+    # An empty result must never look healthy.
+    assert alert["evaluation"]["empty_result_state"] == "ERROR"
     subscriptions = alert["evaluation"]["notification"]["subscriptions"]
     assert subscriptions == [{"user_email": "${var.alert_email}"}]
 

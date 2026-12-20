@@ -49,7 +49,7 @@ resources:
         threshold:
           value:
             double_value: 0
-        empty_result_state: UNKNOWN
+        empty_result_state: ERROR
         notification:
           notify_on_ok: false
           retrigger_seconds: 86400
