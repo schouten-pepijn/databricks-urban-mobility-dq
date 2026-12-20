@@ -4,6 +4,7 @@ A runner is any callable that executes one SQL statement and returns its rows as
 dictionaries. The Job supplies a Spark-backed runner; tests supply a fake one.
 """
 
+import re
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -21,6 +22,16 @@ SqlRunner = Callable[[str], list[dict[str, object]]]
 
 SCHEMA = "mobility_lab.urban_dq_dev"
 STAGE_ROOT = "/Volumes/mobility_lab/urban_dq_dev/landing/stage"
+
+_SCHEMA_PATTERN = re.compile(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*")
+
+
+def validate_schema(schema: str) -> str:
+    """Accept only a plain catalog.schema name, since it is placed in SQL text."""
+    if _SCHEMA_PATTERN.fullmatch(schema) is None:
+        raise ValueError(f"Schema must look like catalog.schema, got {schema!r}.")
+    return schema
+
 
 # Stage folder name -> Delta table it loads into.
 STAGE_TABLES = {
@@ -45,19 +56,24 @@ def sql_timestamp(value: datetime) -> str:
     return f"TIMESTAMP {sql_string(utc.isoformat(sep=' ', timespec='microseconds'))}"
 
 
-def stage_dir(stage_name: str, batch_id: str) -> str:
-    return f"{STAGE_ROOT}/{stage_name}/batch_id={batch_id}/"
+def stage_dir(stage_name: str, batch_id: str, stage_root: str = STAGE_ROOT) -> str:
+    return f"{stage_root.rstrip('/')}/{stage_name}/batch_id={batch_id}/"
 
 
-def copy_into_statement(table: str, source_dir: str) -> str:
+def copy_into_statement(table: str, source_dir: str, schema: str = SCHEMA) -> str:
     return (
-        f"COPY INTO {SCHEMA}.{table}\n"
+        f"COPY INTO {schema}.{table}\n"
         f"FROM {sql_string(source_dir)}\n"
         "FILEFORMAT = PARQUET"
     )
 
 
-def copy_into_statements(batch_id: str, include_quarantine: bool) -> list[str]:
+def copy_into_statements(
+    batch_id: str,
+    include_quarantine: bool,
+    schema: str = SCHEMA,
+    stage_root: str = STAGE_ROOT,
+) -> list[str]:
     """Load the staged outputs of one batch, in the order the plan specifies.
 
     An empty quarantine is not loaded; its zero count is recorded in the checks.
@@ -66,14 +82,22 @@ def copy_into_statements(batch_id: str, include_quarantine: bool) -> list[str]:
     for stage_name, table in STAGE_TABLES.items():
         if stage_name == "quarantine" and not include_quarantine:
             continue
-        statements.append(copy_into_statement(table, stage_dir(stage_name, batch_id)))
+        statements.append(
+            copy_into_statement(
+                table, stage_dir(stage_name, batch_id, stage_root), schema
+            )
+        )
     return statements
 
 
-def fetch_registry_state(runner: SqlRunner, batch_id: str) -> RegistryState | None:
+def fetch_registry_state(
+    runner: SqlRunner,
+    batch_id: str,
+    schema: str = SCHEMA,
+) -> RegistryState | None:
     rows = runner(
         "SELECT batch_id, contract_version, taxi_sha256, weather_sha256, status "
-        f"FROM {SCHEMA}.batch_registry WHERE batch_id = {sql_string(batch_id)}"
+        f"FROM {schema}.batch_registry WHERE batch_id = {sql_string(batch_id)}"
     )
     if not rows:
         return None
@@ -114,6 +138,7 @@ def merge_registry_statement(
     record: BatchRecord,
     decision: Decision,
     published_at: datetime | None,
+    schema: str = SCHEMA,
 ) -> str:
     """One MERGE keyed on batch_id. A published row is never overwritten."""
     published_sql = sql_timestamp(published_at) if published_at else "NULL"
@@ -137,7 +162,7 @@ def merge_registry_statement(
         ]
     )
     return (
-        f"MERGE INTO {SCHEMA}.batch_registry AS target\n"
+        f"MERGE INTO {schema}.batch_registry AS target\n"
         f"USING (SELECT {sql_string(record.batch_id)} AS batch_id) AS source\n"
         "ON target.batch_id = source.batch_id\n"
         f"WHEN MATCHED AND target.status <> {sql_string(BatchStatus.PUBLISHED.value)} THEN\n"

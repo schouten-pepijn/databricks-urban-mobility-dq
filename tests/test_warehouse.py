@@ -17,6 +17,7 @@ from urban_mobility_dq.warehouse import (
     run_check,
     sql_string,
     sql_timestamp,
+    validate_schema,
 )
 
 
@@ -168,3 +169,42 @@ def test_create_gold_view_runs_the_repository_file(tmp_path: Path) -> None:
     create_gold_view(runner, view)
 
     assert runner.calls == ["CREATE OR REPLACE VIEW v AS SELECT 1"]
+
+
+def test_validate_schema_accepts_only_catalog_dot_schema() -> None:
+    assert validate_schema("mobility_lab.urban_dq_rebuild") == (
+        "mobility_lab.urban_dq_rebuild"
+    )
+
+    for bad in ("urban_dq", "a.b.c", "x; DROP TABLE y", "Mobility.Lab", ""):
+        with pytest.raises(ValueError):
+            validate_schema(bad)
+
+
+def test_copy_into_uses_the_given_schema_and_stage_root() -> None:
+    statements = copy_into_statements(
+        "b1", True, "cat.sch", "/Volumes/cat/sch/landing/stage/"
+    )
+
+    assert statements[0].startswith("COPY INTO cat.sch.silver_trip")
+    assert (
+        "FROM '/Volumes/cat/sch/landing/stage/accepted/batch_id=b1/'" in statements[0]
+    )
+    assert not any("urban_dq_dev" in statement for statement in statements)
+
+
+def test_merge_uses_the_given_schema() -> None:
+    record = BatchRecord(
+        batch_id="b1",
+        source_month="2024-01",
+        contract_version="1.2.0",
+        taxi_sha256="a" * 64,
+        weather_sha256="b" * 64,
+        started_at_utc=datetime(2026, 12, 20, tzinfo=UTC),
+    )
+
+    statement = merge_registry_statement(
+        record, Decision(BatchStatus.PUBLISHED, None), None, "cat.sch"
+    )
+
+    assert "MERGE INTO cat.sch.batch_registry" in statement

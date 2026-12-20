@@ -43,6 +43,7 @@ from urban_mobility_dq.taxi import (
 )
 from urban_mobility_dq.warehouse import (
     SCHEMA,
+    STAGE_ROOT,
     SqlRunner,
     copy_into_statements,
     fetch_registry_state,
@@ -77,16 +78,17 @@ class ExpectedCounts:
 def build_checks(
     batch_id: str,
     expected: ExpectedCounts,
+    schema: str = SCHEMA,
 ) -> list[tuple[str, str, int]]:
     """Return (name, sql, expected value) for every publication control.
 
     The order is fixed; tests rely on it.
     """
     quoted = f"'{batch_id}'"
-    silver = f"{SCHEMA}.silver_trip"
-    quarantine = f"{SCHEMA}.quarantine_trip"
-    weather = f"{SCHEMA}.weather_hour"
-    metrics = f"{SCHEMA}.dq_metric"
+    silver = f"{schema}.silver_trip"
+    quarantine = f"{schema}.quarantine_trip"
+    weather = f"{schema}.weather_hour"
+    metrics = f"{schema}.dq_metric"
 
     accepted_rows = f"SELECT COUNT(*) AS value FROM {silver} WHERE batch_id = {quoted}"
     distinct_keys = (
@@ -138,9 +140,11 @@ def publish_batch(
     expected: ExpectedCounts,
     published_at: datetime,
     stop_after: str | None = None,
+    schema: str = SCHEMA,
+    stage_root: str = STAGE_ROOT,
 ) -> Decision:
     """Load, check and register one batch. Stops before loading on any conflict."""
-    existing = fetch_registry_state(runner, record.batch_id)
+    existing = fetch_registry_state(runner, record.batch_id, schema)
     if precheck_registry(record, existing) is PrecheckResult.ALREADY_PUBLISHED:
         # Re-running an identical published batch changes nothing.
         return Decision(BatchStatus.PUBLISHED, None)
@@ -148,7 +152,9 @@ def publish_batch(
     include_quarantine = expected.quarantined_rows > 0
     try:
         for index, statement in enumerate(
-            copy_into_statements(record.batch_id, include_quarantine)
+            copy_into_statements(
+                record.batch_id, include_quarantine, schema, stage_root
+            )
         ):
             runner(statement)
             if stop_after == "silver_load" and index == 0:
@@ -156,12 +162,12 @@ def publish_batch(
     except Exception as error:
         # A failed load is still a batch outcome: record it so it stays visible.
         failure = Decision(BatchStatus.FAILED, f"load_error:{type(error).__name__}")
-        runner(merge_registry_statement(record, failure, None))
+        runner(merge_registry_statement(record, failure, None, schema))
         raise
 
     outcomes = [
         run_check(runner, name, sql, value)
-        for name, sql, value in build_checks(record.batch_id, expected)
+        for name, sql, value in build_checks(record.batch_id, expected, schema)
     ]
     decision = decide_publication(outcomes)
 
@@ -175,6 +181,7 @@ def publish_batch(
             record,
             decision,
             published_at if is_published else None,
+            schema,
         )
     )
     return decision
@@ -206,11 +213,14 @@ def batch_record_from_source(
 
 
 def record_stage_failure(
-    runner: SqlRunner, record: BatchRecord, error: Exception
+    runner: SqlRunner,
+    record: BatchRecord,
+    error: Exception,
+    schema: str = SCHEMA,
 ) -> None:
     """Register a batch that could not be staged, so the failure stays visible."""
     failure = Decision(BatchStatus.FAILED, f"stage_error:{type(error).__name__}")
-    runner(merge_registry_statement(record, failure, None))
+    runner(merge_registry_statement(record, failure, None, schema))
 
 
 def month_bounds(source_month: str) -> tuple[datetime, datetime]:

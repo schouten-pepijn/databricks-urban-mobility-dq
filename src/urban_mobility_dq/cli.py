@@ -23,7 +23,7 @@ from urban_mobility_dq.pipeline import (
 )
 from urban_mobility_dq.publish import BatchRecord, BatchStatus
 from urban_mobility_dq.storage import is_batch_ready
-from urban_mobility_dq.warehouse import STAGE_ROOT, SqlRunner
+from urban_mobility_dq.warehouse import SCHEMA, STAGE_ROOT, SqlRunner, validate_schema
 
 RAW_ROOT = "/Volumes/mobility_lab/urban_dq_dev/landing/raw"
 CONTRACT = "/Volumes/mobility_lab/urban_dq_dev/landing/manifests/taxi_v1.yaml"
@@ -118,6 +118,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=Path(STAGE_ROOT),
         help="Folder that holds the staged batches.",
     )
+    parser.add_argument(
+        "--schema",
+        type=validate_schema,
+        default=SCHEMA,
+        help="Target catalog.schema for the tables, the registry and the checks.",
+    )
     parser.add_argument("--git-commit", help="Commit of the code that built the batch.")
     parser.add_argument("--job-run-id", help="Databricks job run ID for the registry.")
     parser.add_argument(
@@ -156,7 +162,7 @@ def run(argv: list[str] | None = None) -> None:
             )
         except Exception as error:
             # A failed stage is a batch outcome too: register it, then fail the run.
-            record_stage_failure(spark_runner(), stage_record, error)
+            record_stage_failure(spark_runner(), stage_record, error, args.schema)
             raise
 
     record, expected = plan_publication(
@@ -178,6 +184,8 @@ def run(argv: list[str] | None = None) -> None:
         expected,
         published_at=datetime.now(UTC),
         stop_after=args.stop_after,
+        schema=args.schema,
+        stage_root=args.stage_root.as_posix(),
     )
     print(
         {

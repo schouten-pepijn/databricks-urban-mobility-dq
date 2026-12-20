@@ -237,3 +237,24 @@ def test_the_threshold_checks_use_the_policy_constants() -> None:
     assert (
         f"<= {MAX_QUARANTINE_RATE} * {EXPECTED.raw_rows}" in checks["quarantine_rate"]
     )
+
+
+def test_publish_batch_writes_only_to_the_given_schema() -> None:
+    warehouse = FakeWarehouse(counts=counts_matching(EXPECTED))
+
+    decision = publish_batch(
+        warehouse,
+        record(),
+        EXPECTED,
+        PUBLISHED_AT,
+        schema="cat.sch",
+        stage_root="/Volumes/cat/sch/landing/stage",
+    )
+
+    assert decision.status is BatchStatus.PUBLISHED
+    assert warehouse.statements
+    assert not any("urban_dq_dev" in statement for statement in warehouse.statements)
+    assert any("cat.sch.batch_registry" in s for s in warehouse.statements)
+    assert any(
+        "/Volumes/cat/sch/landing/stage/accepted" in s for s in warehouse.statements
+    )

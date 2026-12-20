@@ -196,3 +196,24 @@ def test_stop_after_defaults_to_off() -> None:
     args = cli.parse_args(["--source-month", "2024-01", "--manifest", "m.json"])
 
     assert args.stop_after is None
+
+
+def test_parse_args_rejects_a_schema_that_is_not_catalog_dot_schema() -> None:
+    with pytest.raises(SystemExit):
+        cli.parse_args(
+            [
+                "--source-month",
+                "2024-01",
+                "--manifest",
+                "m.json",
+                "--schema",
+                "x; DROP TABLE y",
+            ]
+        )
+
+
+def test_schema_defaults_to_the_dev_schema_and_can_be_changed() -> None:
+    base = ["--source-month", "2024-01", "--manifest", "m.json"]
+
+    assert cli.parse_args(base).schema == "mobility_lab.urban_dq_dev"
+    assert cli.parse_args([*base, "--schema", "cat.sch"]).schema == "cat.sch"
