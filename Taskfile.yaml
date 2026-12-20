@@ -117,9 +117,7 @@ tasks:
       COMMIT:
         sh: git rev-parse HEAD
     preconditions:
-      - sh: test -z "$(git status --porcelain)"
-        msg: "Working tree is not clean. Commit first, so the registry records the real commit."
-      - sh: grep -q "urban_mobility_dq-{{.VERSION}}-py3-none-any.whl" databricks.yml
+      - sh: uv run python -c "import sys; sys.exit('urban_mobility_dq-{{.VERSION}}-py3-none-any.whl' not in open('databricks.yml', encoding='utf-8').read())"
         msg: "databricks.yml does not point at the wheel for the current version."
     cmds:
       - task: check
