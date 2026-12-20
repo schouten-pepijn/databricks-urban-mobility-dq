@@ -19,54 +19,25 @@ Place the January 2024 source files in `data/source/2024-01/`:
 - `open_meteo_era5_nyc_2024-01.json`
 
 The checked-in `source_manifest.json` records the expected file sizes and SHA-256
-hashes. The preparation step checks the source files against that manifest.
-All local source data, generated fixtures, and staging outputs live under
-`data/`, which is excluded from Git.
+hashes. The Job checks the raw files against that manifest before it reads them.
+All local source data and generated outputs live under `data/`, which is
+excluded from Git.
 
-## Run the local workflow
+## Run the pipeline
 
-Validate source hashes, the taxi row count against the manifest, the taxi schema
-and the weather response, then create the small source-derived fixtures:
-
-```powershell
-task data:prepare
-```
-
-Run this preparation step before staging so the source files have been checked
-against the manifest.
-
-Run the full January pipeline and write the four staged Parquet outputs under
-`data/staging/`. The completion marker is `data/staging/_control/batch_id=<ID>/stage_manifest.json`,
-written last with `status: ready`; there is no `_SUCCESS` file:
+The pipeline runs as a Databricks Job (serverless, bundle target `dev`). One run
+stages the batch from the raw files on the volume, checks it against the
+manifest, loads it into the Delta tables, and publishes it only if the gate passes.
 
 ```powershell
-task data:stage
+task deploy
+databricks bundle run mobility_batch -t dev --profile databricks-dev
 ```
 
-The staging task processes the full source month and can take longer than the
-fixture preparation task. It does not upload data to Databricks. Inspect the
-manifest, row counts, schemas, and file hashes before continuing with a cloud
-upload.
-
-`data:stage` checks the byte count and SHA-256 of both source files against the
-manifest before reading them, and it reads `raw_rows` from the manifest and stops
-if the row counts do not reconcile. Run `task data:prepare` first as well, since it
-also validates the schema and weather response.
-
-To write staging outputs somewhere else, for example a scratch area, set
-`STAGE_ROOT` before the run. The published batch's staging should not be
-overwritten this way:
-
-```powershell
-$env:STAGE_ROOT = "data/staging_scratch"; task data:stage
-```
-
-The equivalent commands without Task are:
-
-```powershell
-uv run python scratch/scratch.py
-uv run python scratch/weather_coverage.py
-```
+`task deploy` refuses to run on a dirty working tree and records the current
+commit. The older local scripts (`data:prepare`, `data:stage`) were removed: the
+staging code now lives in the package (`pipeline.stage_batch`) and runs only in
+the Job. The README gets a full rewrite once the runbook exists.
 
 ## Development checks
 
