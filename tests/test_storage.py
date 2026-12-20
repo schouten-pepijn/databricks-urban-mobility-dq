@@ -7,6 +7,7 @@ import polars as pl
 import pytest
 
 from urban_mobility_dq.storage import (
+    clear_unfinished_stage,
     is_batch_ready,
     sha256_file,
     sink_classified_taxi,
@@ -154,3 +155,75 @@ def test_sink_propagates_a_write_failure(tmp_path: Path) -> None:
         pytest.raises(OSError, match="simulated disk error"),
     ):
         sink_classified_taxi(rows, rows, tmp_path, "failed-batch")
+
+
+def make_partial_stage(root: Path, batch_id: str, names: tuple[str, ...]) -> list[Path]:
+    files = []
+    for name in names:
+        path = root / name / f"batch_id={batch_id}" / "part-000.parquet"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"partial")
+        files.append(path)
+    return files
+
+
+def test_clear_unfinished_stage_removes_only_this_batchs_partial_files(
+    tmp_path: Path,
+) -> None:
+    mine = make_partial_stage(tmp_path, "b1", ("accepted", "quarantine"))
+    other = make_partial_stage(tmp_path, "b2", ("accepted",))
+    leftover = tmp_path / "_control" / "batch_id=b1" / "stage_manifest.json.tmp"
+    leftover.parent.mkdir(parents=True)
+    leftover.write_bytes(b"{}")
+
+    removed = clear_unfinished_stage(tmp_path, "b1")
+
+    assert sorted(removed) == sorted([*mine, leftover])
+    assert not any(path.exists() for path in mine)
+    assert not leftover.parent.exists()
+    assert other[0].exists()  # another batch is never touched
+    assert not (tmp_path / "accepted" / "batch_id=b1").exists()
+
+
+def test_clear_unfinished_stage_does_nothing_when_there_is_nothing(
+    tmp_path: Path,
+) -> None:
+    assert clear_unfinished_stage(tmp_path, "b1") == []
+
+
+def test_clear_unfinished_stage_refuses_a_ready_batch(tmp_path: Path) -> None:
+    files = make_partial_stage(tmp_path, "b1", ("accepted",))
+    write_stage_manifest(
+        tmp_path, "b1", {"batch_id": "b1", "status": "ready", "outputs": {}}
+    )
+
+    with pytest.raises(FileExistsError, match="immutable"):
+        clear_unfinished_stage(tmp_path, "b1")
+
+    assert files[0].exists()
+
+
+def test_clear_unfinished_stage_refuses_a_manifest_that_is_not_ready(
+    tmp_path: Path,
+) -> None:
+    files = make_partial_stage(tmp_path, "b1", ("accepted",))
+    path = stage_manifest_path(tmp_path, "b1")
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"batch_id": "b1", "status": "running"}))
+
+    with pytest.raises(FileExistsError, match="not ready"):
+        clear_unfinished_stage(tmp_path, "b1")
+
+    assert files[0].exists()
+
+
+def test_clear_unfinished_stage_refuses_unknown_files_and_removes_nothing(
+    tmp_path: Path,
+) -> None:
+    files = make_partial_stage(tmp_path, "b1", ("accepted", "weather"))
+    (files[1].parent / "notes.txt").write_text("not ours")
+
+    with pytest.raises(FileExistsError, match="Unexpected files"):
+        clear_unfinished_stage(tmp_path, "b1")
+
+    assert all(path.exists() for path in files)

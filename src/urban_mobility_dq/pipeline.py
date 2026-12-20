@@ -29,8 +29,8 @@ from urban_mobility_dq.staging import (
     project_weather_hour,
 )
 from urban_mobility_dq.storage import (
+    clear_unfinished_stage,
     is_batch_ready,
-    stage_manifest_path,
     verify_source_file,
     write_parquet,
     write_stage_manifest,
@@ -335,11 +335,11 @@ def stage_batch(
         name: stage_root / name / f"batch_id={batch_id}" / "part-000.parquet"
         for name in outputs
     }
-    existing = [str(p) for p in paths.values() if p.exists()]
-    if existing or stage_manifest_path(stage_root, batch_id).exists():
-        raise FileExistsError(
-            f"Staging artifacts already exist for {batch_id}: {existing}"
-        )
+    # An earlier attempt may have stopped before the ready marker. Its files were
+    # never loaded, so they can be replaced; anything else is left for a person.
+    cleared = clear_unfinished_stage(stage_root, batch_id)
+    if cleared:
+        print(f"Cleared {len(cleared)} unfinished stage files for batch {batch_id}.")
 
     entries: dict[str, dict[str, Any]] = {}
     for name, frame in outputs.items():

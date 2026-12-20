@@ -84,6 +84,52 @@ def write_stage_manifest(
     return final_path
 
 
+STAGE_OUTPUTS = ("accepted", "quarantine", "weather", "metrics")
+OUTPUT_FILE = "part-000.parquet"
+
+
+def clear_unfinished_stage(stage_root: Path, batch_id: str) -> list[Path]:
+    """Remove the files of a staging attempt that never became ready.
+
+    Such files were never loaded, because loading only starts once the stage
+    manifest exists. This removes only the known output files of this batch. It
+    refuses, and removes nothing, when the batch is ready, when a manifest that is
+    not ready exists, or when a batch folder holds any file it does not know.
+    """
+    if is_batch_ready(stage_root, batch_id):
+        raise FileExistsError(f"Batch {batch_id} is ready; its stage is immutable.")
+    if stage_manifest_path(stage_root, batch_id).exists():
+        raise FileExistsError(
+            f"Batch {batch_id} has a stage manifest that is not ready; investigate."
+        )
+
+    folders = [
+        stage_root / name / f"batch_id={batch_id}"
+        for name in STAGE_OUTPUTS
+        if (stage_root / name / f"batch_id={batch_id}").is_dir()
+    ]
+    for folder in folders:
+        unexpected = [p.name for p in folder.iterdir() if p.name != OUTPUT_FILE]
+        if unexpected:
+            raise FileExistsError(f"Unexpected files in {folder}: {unexpected}")
+
+    removed: list[Path] = []
+    for folder in folders:
+        for path in folder.iterdir():
+            path.unlink()
+            removed.append(path)
+        folder.rmdir()
+
+    control = stage_control_dir(stage_root, batch_id)
+    leftover = control / "stage_manifest.json.tmp"
+    if leftover.exists():
+        leftover.unlink()
+        removed.append(leftover)
+    if control.is_dir() and not any(control.iterdir()):
+        control.rmdir()
+    return removed
+
+
 def sink_classified_taxi(
     accepted: pl.LazyFrame,
     quarantine: pl.LazyFrame,
