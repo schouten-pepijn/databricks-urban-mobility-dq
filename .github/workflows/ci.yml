@@ -1,0 +1,46 @@
+name: CI
+
+# Runs the same checks as `task ci` on every push to main and on every pull request.
+# Keep the steps below in step with the `ci` task in Taskfile.yaml.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.12.23"
+          enable-cache: true
+
+      - name: Lockfile is up to date
+        run: uv lock --check
+
+      - name: Install from the lockfile
+        run: uv sync --frozen --all-groups
+
+      - name: Format
+        run: uv run ruff format --check .
+
+      - name: Lint
+        run: uv run ruff check .
+
+      - name: Type check
+        run: uv run basedpyright
+
+      - name: Tests
+        run: uv run pytest -q

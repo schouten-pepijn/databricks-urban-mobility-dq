@@ -48,6 +48,13 @@ tasks:
       - task: lint
       - task: typecheck
 
+  ci:
+    desc: Run what CI runs (lockfile, format, lint, type check, tests)
+    cmds:
+      - uv lock --check
+      - task: check
+      - task: test
+
   fix:
     desc: Format and fix lint issues
     cmds:

@@ -60,8 +60,11 @@ Python 3.12 and [uv](https://docs.astral.sh/uv/) are required.
 uv sync --all-groups
 task check      # format, lint, type check
 task test       # unit tests
+task ci         # everything CI runs: lockfile, format, lint, type check, tests
 task --list     # all tasks
 ```
+
+GitHub Actions (`.github/workflows/ci.yml`) runs the same steps on every push to `main` and on every pull request.
 
 There is no local staging path: staging runs only in the Job. The tests cover the logic.
 
@@ -72,6 +75,6 @@ Two months (January and March 2024) are published end to end. The four failure d
 before the registry write) have been run on the workspace. An empty schema has been
 rebuilt from Git, the manifests and the raw files, with identical results.
 
-Not included: alerts, freshness tracking, cost tracking, CI, automatic downloads of new
+Not included: alerts, freshness tracking, cost tracking, automatic downloads of new
 months, and anything beyond the TEST schema. TLC and Open-Meteo data are used for personal,
 non-commercial learning; see `docs/evidence/source_rights.md`.
