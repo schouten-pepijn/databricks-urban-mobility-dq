@@ -170,7 +170,7 @@ Status and `error_code` in the registry tell you what happened:
 | `failed` / `load_error:<type>` | A `COPY INTO` failed | Rerun with the same parameters. `COPY INTO` skips files it already loaded, so nothing doubles |
 | `failed` / `stage_error:ValueError` | A size, hash or schema check failed before any output | Compare the raw file with the manifest. Never overwrite the raw file; fix the manifest or upload the correct bytes to their own hash folder |
 | `failed` / `stage_error:WeatherWindowError` | The weather response does not cover exactly the requested hours | Request the weather again. A changed response has a new hash, so it is a **new source version** |
-| `failed` / `stage_error:FileExistsError` | Staged files exist for this batch but have no ready marker, which means an earlier attempt stopped part-way | See below |
+| `failed` / `stage_error:FileExistsError` | Staging found something it must not delete: a file in a batch folder that it does not know, or a stage manifest that is not ready | See below |
 | `failed` / `load_error:StopRequested` | A `--stop-after` drill | Section 8 |
 
 Rules that always apply:
@@ -180,12 +180,18 @@ Rules that always apply:
 - **Never reset by deleting tables.** The registry and the immutable files are what make a rerun safe.
 - A failed or blocked batch is never visible in the view.
 
-**Partial staging (`stage_error:FileExistsError`).** If a staging run stops after writing some
-of the four outputs but before the stage manifest, the next run refuses to continue. The
-files are not yet part of a ready batch, so they may be removed: delete the folders
-`stage/{accepted,quarantine,weather,metrics}/batch_id=<ID>/` for that batch ID only, never
-a folder whose `_control/batch_id=<ID>/stage_manifest.json` exists, and rerun. This case
-has not been exercised on the workspace.
+**Interrupted staging.** If a staging run stops after writing some of the four outputs but
+before the stage manifest, the next run clears those files itself and stages again. The Job
+log shows `Cleared N unfinished stage files for batch <ID>`. The files were never loaded,
+because loading starts only after the manifest exists, and a batch that has a ready manifest
+is never touched. Nothing needs to be done by hand.
+
+**Stage files it will not delete (`stage_error:FileExistsError`).** Staging refuses, and
+removes nothing, if a batch folder holds a file other than `part-000.parquet`, or if a stage
+manifest exists that is not ready. Look at `stage/<output>/batch_id=<ID>/` and
+`stage/_control/batch_id=<ID>/`, remove what does not belong, and rerun with the same
+parameters. The failed registry row then becomes `published`. Both cases have been run on the
+workspace.
 
 ## 8. Failure drills
 
