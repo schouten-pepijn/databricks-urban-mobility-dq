@@ -41,7 +41,9 @@ resources:
       schedule:
         quartz_cron_schedule: "0 0 7 * * ?"
         timezone_id: Europe/Amsterdam
-        pause_status: UNPAUSED
+        # Paused: this is a learning project, nothing runs unless it is started by hand.
+        # Set to UNPAUSED and deploy to get the daily reminder.
+        pause_status: PAUSED
       evaluation:
         source:
           name: unresolved_months

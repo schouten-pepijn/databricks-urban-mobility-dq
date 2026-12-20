@@ -200,7 +200,7 @@ Two alerts exist, both deployed by `task deploy`:
 - **Job failure email.** Any failed run (a staging error, a failed load, a blocked batch, a
   missing manifest) emails the user who deployed. Open the run, then the registry
   (section 6), and follow section 7.
-- **Daily alert, 07:00 Europe/Amsterdam.** It fires when the newest batch of any source month
+- **Daily alert, 07:00 Europe/Amsterdam. Paused by default**, so nothing runs on its own: set `pause_status: UNPAUSED` in `databricks.yml` and deploy to switch it on. When on, it fires when the newest batch of any source month
   is `failed` or `blocked`, and reminds once a day while that stays true. It returns to normal
   when that month's newest batch publishes. It counts months, not runs, so an old failure
   that a later batch replaced does not keep it firing.
@@ -209,7 +209,7 @@ The address comes from the `alert_email` bundle variable. `task deploy` sets it 
 who deploys, so no address is stored in Git. Deploying with plain `databricks bundle deploy`
 uses a placeholder address and the emails go nowhere, so always deploy with the task.
 
-To silence the daily alert, set `pause_status: PAUSED` in `databricks.yml` and deploy again.
+The Job itself has no schedule or trigger: it runs only when started by hand, and a test checks that.
 
 ## 8. Failure drills
 

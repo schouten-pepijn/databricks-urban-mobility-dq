@@ -75,7 +75,7 @@ Two months (January and March 2024) are published end to end. The four failure d
 before the registry write) have been run on the workspace. An empty schema has been
 rebuilt from Git, the manifests and the raw files, with identical results.
 
-Failures email the deploying user, and a daily alert reminds while a month's newest batch is
-unresolved. Not included: freshness tracking, cost tracking, automatic downloads of new
+The Job runs only when started by hand. A failed run emails the deploying user, and a daily
+reminder alert exists but is paused. Not included: freshness tracking, cost tracking, automatic downloads of new
 months, and anything beyond the TEST schema. TLC and Open-Meteo data are used for personal,
 non-commercial learning; see `docs/evidence/source_rights.md`.
