@@ -56,6 +56,12 @@ from urban_mobility_dq.weather import (
     summarize_weather_metrics,
 )
 
+STOP_POINTS = ("silver_load", "checks")
+
+
+class StopRequested(RuntimeError):
+    """The run was told to stop at a named step. Used by the failure drills."""
+
 
 @dataclass(frozen=True)
 class ExpectedCounts:
@@ -131,6 +137,7 @@ def publish_batch(
     record: BatchRecord,
     expected: ExpectedCounts,
     published_at: datetime,
+    stop_after: str | None = None,
 ) -> Decision:
     """Load, check and register one batch. Stops before loading on any conflict."""
     existing = fetch_registry_state(runner, record.batch_id)
@@ -140,8 +147,12 @@ def publish_batch(
 
     include_quarantine = expected.quarantined_rows > 0
     try:
-        for statement in copy_into_statements(record.batch_id, include_quarantine):
+        for index, statement in enumerate(
+            copy_into_statements(record.batch_id, include_quarantine)
+        ):
             runner(statement)
+            if stop_after == "silver_load" and index == 0:
+                raise StopRequested("Stopped after the silver load.")
     except Exception as error:
         # A failed load is still a batch outcome: record it so it stays visible.
         failure = Decision(BatchStatus.FAILED, f"load_error:{type(error).__name__}")
@@ -153,6 +164,9 @@ def publish_batch(
         for name, sql, value in build_checks(record.batch_id, expected)
     ]
     decision = decide_publication(outcomes)
+
+    if stop_after == "checks":
+        raise StopRequested("Stopped after the checks, before the registry write.")
 
     # Every outcome is written to the registry, so a blocked batch stays visible.
     is_published = decision.status is BatchStatus.PUBLISHED

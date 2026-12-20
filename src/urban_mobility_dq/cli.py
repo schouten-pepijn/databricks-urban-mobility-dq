@@ -14,6 +14,7 @@ from typing import Any
 
 from urban_mobility_dq.batch import build_batch_id
 from urban_mobility_dq.pipeline import (
+    STOP_POINTS,
     ExpectedCounts,
     batch_record_from_source,
     publish_batch,
@@ -120,6 +121,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--git-commit", help="Commit of the code that built the batch.")
     parser.add_argument("--job-run-id", help="Databricks job run ID for the registry.")
     parser.add_argument(
+        "--stop-after",
+        choices=STOP_POINTS,
+        default=None,
+        help="Failure drills only: stop the run after this step.",
+    )
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="Read and check the manifests, and run no SQL.",
@@ -170,6 +177,7 @@ def run(argv: list[str] | None = None) -> None:
         record,
         expected,
         published_at=datetime.now(UTC),
+        stop_after=args.stop_after,
     )
     print(
         {

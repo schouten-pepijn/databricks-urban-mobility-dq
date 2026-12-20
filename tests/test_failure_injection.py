@@ -15,6 +15,7 @@ import pytest
 from urban_mobility_dq import cli
 from urban_mobility_dq.pipeline import (
     ExpectedCounts,
+    StopRequested,
     batch_record_from_source,
     publish_batch,
     stage_batch,
@@ -250,3 +251,34 @@ def test_drill_4_stop_before_registry_write_then_a_rerun_publishes_once() -> Non
 
     assert decision.status is BatchStatus.PUBLISHED
     assert len(warehouse.merges("published")) == 1
+
+
+# The --stop-after option: the same two drills, driven by the real option.
+
+
+def test_stop_after_silver_load_stops_after_one_copy() -> None:
+    warehouse = Warehouse(counts=counts_matching(EXPECTED))
+    record = batch_record_from_source(source_manifest(), "2024-01", STARTED)
+
+    with pytest.raises(StopRequested):
+        publish_batch(warehouse, record, EXPECTED, STARTED, stop_after="silver_load")
+
+    copies = [s for s in warehouse.applied if s.startswith("COPY")]
+    assert len(copies) == 1
+    assert "silver_trip" in copies[0]
+    failed = warehouse.merges("failed")
+    assert len(failed) == 1
+    assert "load_error:StopRequested" in failed[0]
+    assert not warehouse.merges("published")
+
+
+def test_stop_after_checks_leaves_no_registry_row() -> None:
+    warehouse = Warehouse(counts=counts_matching(EXPECTED))
+    record = batch_record_from_source(source_manifest(), "2024-01", STARTED)
+
+    with pytest.raises(StopRequested):
+        publish_batch(warehouse, record, EXPECTED, STARTED, stop_after="checks")
+
+    copies = [s for s in warehouse.applied if s.startswith("COPY")]
+    assert len(copies) == 4
+    assert not [s for s in warehouse.applied if s.startswith("MERGE")]

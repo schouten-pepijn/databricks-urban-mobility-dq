@@ -183,3 +183,16 @@ def test_a_dry_run_never_stages_a_batch(
                 "--dry-run",
             ]
         )
+
+
+def test_parse_args_rejects_an_unknown_stop_point() -> None:
+    with pytest.raises(SystemExit):
+        cli.parse_args(
+            ["--source-month", "2024-01", "--manifest", "m.json", "--stop-after", "x"]
+        )
+
+
+def test_stop_after_defaults_to_off() -> None:
+    args = cli.parse_args(["--source-month", "2024-01", "--manifest", "m.json"])
+
+    assert args.stop_after is None
